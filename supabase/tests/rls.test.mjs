@@ -601,3 +601,95 @@ await as(U.ceo, async () => {
       'Contrato firmado: quem não tem Financeiro não altera dados jurídicos/foro')
   })
 }
+
+// ---------- Multi-empresa: isolamento completo e link público de aprovação ----------
+{
+  const tenta = async (sql, params) => { try { await q(sql, params); return null } catch (e) { return e.message } }
+  const empB = '00000000-0000-0000-0000-000000000002'
+  const uBAdmin = '00000000-0000-0000-0000-0000000000b1'
+  const uBUser  = '00000000-0000-0000-0000-0000000000b2'
+  const cliA = (await q(`select id from clients limit 1`)).rows[0].id
+  const taskA = (await q(`select id from tasks limit 1`)).rows[0].id
+  const svcA = (await q(`select id from services limit 1`)).rows[0].id
+  let cliB, svcB, offB, conB, contentB, tokenB
+
+  // Super-admin (U.ceo tem is_super_admin=true) cria empresa B? Via SQL/service_role como manage-companies faz
+  await q(`insert into companies (id, name, legal_name, document) values ($1, 'Agência Beta', 'Agência Beta Comunicação Ltda', '99.888.777/0001-66')`, [empB])
+  await q(`select seed_company_defaults($1)`, [empB])
+  await q(`insert into roles (company_id, key, name, sort) values ($1, 'social', 'Social Media B', 2)`, [empB])
+  await q(`update role_permissions set scope='all', can_write=true where company_id=$1 and role='social' and module in ('clientes','producao','projetos','dashboard')`, [empB])
+  await q(`insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values ($1, 'admin@beta.com', $2::jsonb, '{"name":"Admin Beta"}')`,
+    [uBAdmin, JSON.stringify({ role: 'ceo', company_id: empB })])
+  await q(`insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values ($1, 'social@beta.com', $2::jsonb, '{"name":"Social Beta"}')`,
+    [uBUser, JSON.stringify({ role: 'social', company_id: empB })])
+
+  await as(uBAdmin, async () => {
+    ok(await count(`select count(*) n from clients`) === 0, 'Multi-empresa: Empresa B não lê clientes da Empresa A')
+    ok(await count(`select count(*) n from contracts`) === 0, 'Multi-empresa: Empresa B não lê contratos da Empresa A')
+    ok(await count(`select count(*) n from bills`) === 0, 'Multi-empresa: Empresa B não lê contas a pagar da Empresa A')
+    ok(await count(`select count(*) n from profiles`) === 2, 'Multi-empresa: Empresa B vê apenas os 2 perfis da própria empresa')
+    ok(await count(`select count(*) n from audit_log where company_id <> '${empB}'`) === 0, 'Multi-empresa: Empresa B não lê auditoria da Empresa A')
+    ok(await count(`select count(*) n from companies`) === 1, 'Multi-empresa: admin comum da Empresa B vê só a própria empresa')
+
+    // Bloqueia associação ou criação forjada na Empresa A
+    ok(!!await tenta(`insert into clients (name, company_id) values ('Invasor', '00000000-0000-0000-0000-000000000001')`),
+      'Multi-empresa: bloqueia insert com company_id de outra empresa')
+    ok(!!await tenta(`insert into contracts (client_id) values ($1)`, [cliA]),
+      'Multi-empresa: bloqueia criar contrato para cliente da Empresa A')
+    ok(!!await tenta(`insert into comments (entity, entity_id, body) values ('task', $1, 'x')`, [taskA]),
+      'Multi-empresa: bloqueia comentar em tarefa da Empresa A')
+    ok(!!await tenta(`update profiles set is_super_admin = true where id = $1`, [uBAdmin]),
+      'Multi-empresa: usuário não se promove a super-admin')
+
+    cliB = (await q(`insert into clients (name) values ('Cliente Beta') returning id`)).rows[0].id
+    svcB = (await q(`insert into services (code, name, billing_type) values ('sm', 'Social Media Beta', 'recorrente') returning id`)).rows[0].id
+    offB = (await q(`insert into service_offers (service_id, label) values ($1, 'Mensal') returning id`, [svcB])).rows[0].id
+    await q(`insert into offer_prices (offer_id, price) values ($1, 2000)`, [offB])
+    conB = (await q(`insert into contracts (client_id) values ($1) returning id`, [cliB])).rows[0].id
+    await q(`insert into contract_items (contract_id, service_id, offer_id, negotiated_price, billing_type) values ($1,$2,$3,2000,'recorrente')`, [conB, svcB, offB])
+    await q(`select activate_contract($1, $2)`, [conB, uBUser])
+    ok(await count(`select count(*) n from projects`) === 1 && await count(`select count(*) n from tasks`) === 4,
+      'Multi-empresa: ativar contrato na Empresa B gera projeto e tarefas com o checklist base da Empresa B')
+
+    const stProd = (await q(`select id from options where set_key='content_status' and label='Aguardando aprovação'`)).rows[0].id
+    contentB = (await q(`insert into contents (client_id, title, status_id, owner_id) values ($1, 'Reels Beta', $2, $3) returning id`, [cliB, stProd, uBUser])).rows[0].id
+    tokenB = (await q(`insert into content_approval_links (content_id) values ($1) returning token`, [contentB])).rows[0].token
+
+    // Evento geral da Empresa B não vaza notificação para Empresa A
+    await q(`insert into events (title, date) values ('Reunião Geral Beta', current_date)`)
+  })
+
+  // Empresa A continua sem ver nada da Empresa B (inclusive notificações e admin)
+  await as(U.ceo, async () => {
+    ok(await count(`select count(*) n from clients where id = '${cliB}'`) === 0, 'Multi-empresa: Empresa A não vê clientes da Empresa B')
+    ok(await count(`select count(*) n from notifications where body like '%Reunião Geral Beta%' or title like '%Reunião Geral Beta%'`) === 0,
+      'Multi-empresa: evento geral da Empresa B não notifica Empresa A')
+    ok(await count(`select count(*) n from companies`) === 2, 'Multi-empresa: super-admin enxerga as 2 empresas cadastradas')
+    ok(await tenta(`insert into contract_items (contract_id, service_id, negotiated_price, billing_type) values ($1,$2,100,'avulso')`, [ativo, svcA]) === null,
+      'Multi-empresa: sanity serviço A continua válido na Empresa A')
+  })
+
+  // Link de aprovação continua 100% público para anon e usa company_name + opções da Empresa B
+  await as(null, async () => {
+    const infoB = (await q(`select * from get_content_for_approval($1)`, [tokenB])).rows[0]
+    ok(infoB && infoB.company_name === 'Agência Beta' && infoB.title === 'Reels Beta',
+      'Aprovação pública multi-empresa: anon lê conteúdo e nome da Empresa B pelo token sem login')
+    await q(`select submit_content_approval($1, 'aprovado', 'Diretor Beta', null)`, [tokenB])
+  })
+
+  await as(uBUser, async () => {
+    const cB = (await q(`select o.label, o.company_id from contents c join options o on o.id=c.status_id where c.id=$1`, [contentB])).rows[0]
+    ok(cB.label === 'Aprovado' && cB.company_id === empB,
+      'Aprovação pública multi-empresa: atualiza status usando opção da própria Empresa B')
+    ok(await count(`select count(*) n from notifications where kind='content_approved'`) === 1,
+      'Aprovação pública multi-empresa: notifica responsável da Empresa B')
+  })
+
+  // Desativar Empresa B bloqueia imediatamente usuários da Empresa B no RLS
+  await as(U.ceo, async () => {
+    await q(`update companies set active = false where id = $1`, [empB])
+  })
+  await as(uBAdmin, async () => {
+    ok(await count(`select count(*) n from clients`) === 0, 'Multi-empresa: empresa desativada bloqueia leitura de dados pelos seus usuários')
+  })
+}

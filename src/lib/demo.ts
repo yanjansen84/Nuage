@@ -7,10 +7,11 @@
 import type { Profile } from './types'
 import type { Tables } from '../data/types'
 
+export const DEMO_COMPANY_ID = '00000000-0000-0000-0000-000000000001'
 export const DEMO_USER_ID = 'demo-voce'
 
 export const demoProfile = (role: string): Profile => ({
-  id: DEMO_USER_ID, name: 'Você (demonstração)', role, link: 'Efetivo', active: true,
+  id: DEMO_USER_ID, name: 'Você (demonstração)', role, link: 'Efetivo', active: true, company_id: DEMO_COMPANY_ID, is_super_admin: role === 'ceo',
 })
 
 const MODULES = [
@@ -68,20 +69,51 @@ export function demoSeed(): Store {
   const tplItems = ([['Cadastro completo', 1], ['Contrato', 2], ['Cadastro financeiro', 2], ['Briefing', 5], ['Reunião inicial', 5], ['Coleta de identidade visual', 7], ['Acesso aos canais necessários', 7], ['Diagnóstico', 10], ['Planejamento inicial', 14], ['Aprovação do planejamento', 18], ['Início da operação', 21]] as [string, number][])
     .map(([title, d], i) => ({ id: id('ti'), template_id: tpl.id, title, due_offset_days: d, sort: i + 1 }))
 
+  const companies: Tables['companies'][] = [
+    {
+      id: DEMO_COMPANY_ID,
+      name: 'NUAGE — Comunicação Criativa',
+      legal_name: '54.970.818 HARCLISSON MAGNO DE SOUSA VIANA',
+      document: '54.970.818/0001-66',
+      representative_name: 'Harclisson Magno de Sousa Viana',
+      representative_cpf: null,
+      address: 'São Luís - MA',
+      phone: null,
+      email: 'contato@nuage.app',
+      default_forum_city: 'São Luís - MA',
+      active: true,
+      created_at: now(),
+    },
+    {
+      id: '00000000-0000-0000-0000-000000000002',
+      name: 'Agência Exemplo Sul',
+      legal_name: 'Agência Exemplo Sul Ltda',
+      document: '11.222.333/0001-44',
+      representative_name: 'Mariana Souza',
+      representative_cpf: null,
+      address: 'Florianópolis - SC',
+      phone: '(48) 99999-0000',
+      email: 'contato@exemplosul.com.br',
+      default_forum_city: 'Florianópolis - SC',
+      active: true,
+      created_at: now(),
+    },
+  ]
+
   const profiles: Tables['profiles'][] = [
-    { id: DEMO_USER_ID, name: 'Você (demonstração)', role: 'ceo', link: 'Efetivo', active: true, weekly_capacity_hours: 40 },
+    { id: DEMO_USER_ID, company_id: DEMO_COMPANY_ID, name: 'Você (demonstração)', role: 'ceo', link: 'Efetivo', active: true, weekly_capacity_hours: 40, is_super_admin: true },
     // sem cargo: o sistema começa só com o administrador; os cargos são criados em Permissões
-    { id: 'demo-ana', name: 'Ana Exemplo', role: null, link: 'Efetivo', active: true, weekly_capacity_hours: 40 },
-    { id: 'demo-bruno', name: 'Bruno Exemplo', role: null, link: 'Efetivo', active: true, weekly_capacity_hours: 40 },
-    { id: 'demo-carla', name: 'Carla Exemplo', role: null, link: 'Efetivo', active: true, weekly_capacity_hours: 30 },
-    { id: 'demo-davi', name: 'Davi Exemplo', role: null, link: 'Estagiário', active: true, weekly_capacity_hours: 20 },
+    { id: 'demo-ana', company_id: DEMO_COMPANY_ID, name: 'Ana Exemplo', role: null, link: 'Efetivo', active: true, weekly_capacity_hours: 40 },
+    { id: 'demo-bruno', company_id: DEMO_COMPANY_ID, name: 'Bruno Exemplo', role: null, link: 'Efetivo', active: true, weekly_capacity_hours: 40 },
+    { id: 'demo-carla', company_id: DEMO_COMPANY_ID, name: 'Carla Exemplo', role: null, link: 'Efetivo', active: true, weekly_capacity_hours: 30 },
+    { id: 'demo-davi', company_id: DEMO_COMPANY_ID, name: 'Davi Exemplo', role: null, link: 'Estagiário', active: true, weekly_capacity_hours: 20 },
   ]
   const details = profiles.map((p) => ({ id: p.id, phone: '(00) 00000-0000', email: `${p.id.replace('demo-', '')}@exemplo.com`, insta: null, x: null }))
 
   // espelha os dados iniciais do banco: só o administrador, com acesso total
-  const roles = [{ key: 'ceo', name: 'Administrador / CEO / Gestor', sort: 1 }]
+  const roles = [{ company_id: DEMO_COMPANY_ID, key: 'ceo', name: 'Administrador / CEO / Gestor', sort: 1 }]
   const modules = MODULES.map(([key, name], i) => ({ key, name, sort: i + 1 }))
-  const role_permissions = modules.map((m) => ({ role: 'ceo', module: m.key, scope: 'all' as const, can_write: true, can_delete: true }))
+  const role_permissions = modules.map((m) => ({ company_id: DEMO_COMPANY_ID, role: 'ceo', module: m.key, scope: 'all' as const, can_write: true, can_delete: true }))
 
   const clients: Tables['clients'][] = [
     {
@@ -249,16 +281,47 @@ export function demoSeed(): Store {
     notes: 'Alinhar calendário quinzenalmente com o cliente.', owner_id: DEMO_USER_ID, created_by: DEMO_USER_ID, created_at: now(),
   }]
 
+  const stamp = <T extends object>(arr: T[]): T[] => arr.map((r) => ({ company_id: DEMO_COMPANY_ID, ...r }))
+
   return {
-    contents, content_history, content_approval_links, content_approvals,
-    client_briefings, campaigns, campaign_budgets, strategies, push_subscriptions: [],
-    profiles, profile_details: details, roles, modules, role_permissions, user_permissions: [],
-    options, services, service_offers: offers, offer_prices: prices,
-    checklist_templates: [tpl], checklist_template_items: tplItems,
-    clients, leads, lead_values, contracts, contract_items, payments, bills,
-    projects, project_members, tasks, task_collaborators: [], task_dependencies, task_checklist,
-    comments: [], audit_log: [],
-    notifications: (() => {
+    companies,
+    contents: stamp(contents),
+    content_history: stamp(content_history),
+    content_approval_links: stamp(content_approval_links),
+    content_approvals: stamp(content_approvals),
+    client_briefings: stamp(client_briefings),
+    campaigns: stamp(campaigns),
+    campaign_budgets: stamp(campaign_budgets),
+    strategies: stamp(strategies),
+    push_subscriptions: [],
+    profiles,
+    profile_details: stamp(details),
+    roles,
+    modules,
+    role_permissions,
+    user_permissions: [],
+    options: stamp(options),
+    services: stamp(services),
+    service_offers: stamp(offers),
+    offer_prices: stamp(prices),
+    checklist_templates: stamp([tpl]),
+    checklist_template_items: stamp(tplItems),
+    clients: stamp(clients),
+    leads: stamp(leads),
+    lead_values: stamp(lead_values),
+    contracts: stamp(contracts),
+    contract_items: stamp(contract_items),
+    payments: stamp(payments),
+    bills: stamp(bills),
+    projects: stamp(projects),
+    project_members: stamp(project_members),
+    tasks: stamp(tasks),
+    task_collaborators: [],
+    task_dependencies: stamp(task_dependencies),
+    task_checklist: stamp(task_checklist),
+    comments: [],
+    audit_log: [],
+    notifications: stamp((() => {
       const ago = (min: number) => new Date(Date.now() - min * 60000).toISOString()
       const nt = (kind: string, title: string, body: string | null, link: string | null, min: number, read = false): Tables['notifications'] =>
         ({ id: id('ntf'), user_id: DEMO_USER_ID, kind, title, body, link, source: null, read_at: read ? ago(min - 1) : null, created_at: ago(min) })
@@ -270,12 +333,12 @@ export function demoSeed(): Store {
         nt('task_done', 'Carla concluiu uma tarefa', tasks[3].title, `/projetos?tarefa=${tasks[3].id}`, 60 * 30, true),
         nt('event', 'Compromisso da agência: Reunião geral da agência', 'Sexta às 17:00', '/agenda', 60 * 50, true),
       ]
-    })(),
-    events: [
+    })()),
+    events: stamp([
       { id: id('ev'), title: 'Reunião de alinhamento mensal', date: day(1), time: '10:00', profile_id: null, client_id: 'cli-a', notes: null, created_by: null, created_at: now() },
       { id: id('ev'), title: 'Captação de vídeos', date: day(3), time: '14:00', profile_id: 'demo-davi', client_id: 'cli-b', notes: 'Levar iluminação', created_by: null, created_at: now() },
       { id: id('ev'), title: 'Reunião inicial de onboarding', date: day(2), time: '09:30', profile_id: DEMO_USER_ID, client_id: 'cli-c', notes: null, created_by: null, created_at: now() },
       { id: id('ev'), title: 'Reunião geral da agência', date: day(5), time: '17:00', profile_id: null, client_id: null, notes: null, created_by: null, created_at: now() },
-    ],
+    ]),
   }
 }

@@ -3,7 +3,7 @@
 import type { jsPDF as JsPDF } from 'jspdf'
 import logoUrl from '../assets/logo-nanu.png'
 import type { ContractTemplateKey } from '../data/types'
-import { buildContractDocument, NUAGE_COMPANY } from './contractTemplates'
+import { buildContractDocument, toContractCompanyInfo } from './contractTemplates'
 
 const ORANGE: [number, number, number] = [234, 92, 42]   // #ea5c2a
 const SUN: [number, number, number] = [255, 209, 102]    // #ffd166
@@ -38,7 +38,7 @@ function toDataUrl(url: string, width = 480) {
 }
 
 /** Cabeçalho com logo, faixa xadrez da marca e título. Retorna o Y onde o conteúdo começa. */
-async function header(doc: JsPDF, title: string, subtitle?: string) {
+async function header(doc: JsPDF, title: string, subtitle?: string, companyName?: string | null) {
   const W = doc.internal.pageSize.getWidth()
   // faixa xadrez laranja/amarela no topo (assinatura visual da Na.Nu)
   doc.setFillColor(...INK); doc.rect(0, 0, W, 4, 'F')
@@ -52,7 +52,7 @@ async function header(doc: JsPDF, title: string, subtitle?: string) {
   } catch { doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('Na.Nu', M, 20) }
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...MUTED)
   doc.text(`Emitido em ${new Date().toLocaleDateString('pt-BR')}`, W - M, 16, { align: 'right' })
-  doc.text('Nuage', W - M, 21, { align: 'right' })
+  doc.text(companyName?.trim() || 'Na.Nu', W - M, 21, { align: 'right' })
 
   doc.setTextColor(...INK); doc.setFont('helvetica', 'bold'); doc.setFontSize(17)
   doc.text(title, M, 36)
@@ -119,6 +119,12 @@ const safeName = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').repla
 // Contrato
 // ======================================================================
 export interface ContractPdfData {
+  company?: {
+    name?: string | null
+    legal_name?: string | null
+    document?: string | null
+    representative_name?: string | null
+  } | null
   client: {
     name: string; contact_name?: string | null; email?: string | null; phone?: string | null; segment?: string | null
     legal_name?: string | null; document?: string | null; address?: string | null
@@ -144,7 +150,9 @@ export async function contractPdf(d: ContractPdfData) {
   const W = doc.internal.pageSize.getWidth()
   const templates: ContractTemplateKey[] = d.templates?.length ? d.templates : ['agencia']
   const t = d.terms
+  const co = toContractCompanyInfo(d.company)
   const legalDoc = buildContractDocument({
+    company: co,
     client: d.client,
     templates,
     items: d.items,
@@ -174,6 +182,7 @@ export async function contractPdf(d: ContractPdfData) {
     doc,
     'Contrato de prestação de serviços',
     `${legalDoc.subtitle} · ${d.client.name}${d.status !== 'Ativo' ? ` · ${d.status}` : ''}`,
+    co.tradeName,
   )
 
   // Cabeçalho jurídico fiel (identificação do modelo, título e qualificação literal das partes)
@@ -203,10 +212,10 @@ export async function contractPdf(d: ContractPdfData) {
 
   y = section(doc, 'Contratada', y)
   y = keyValues(doc, [
-    ['Razão social', NUAGE_COMPANY.legalName],
-    ['CNPJ', NUAGE_COMPANY.cnpj],
-    ['Nome fantasia', NUAGE_COMPANY.tradeName],
-    ['Representante legal', NUAGE_COMPANY.representative],
+    ['Razão social', co.legalName],
+    ['CNPJ', co.cnpj],
+    ['Nome fantasia', co.tradeName],
+    ['Representante legal', co.representative],
   ], y + 3)
 
   y = section(doc, 'Serviços contratados', y)
@@ -318,12 +327,12 @@ export async function contractPdf(d: ContractPdfData) {
   doc.line(M, y, M + half, y); doc.line(M + half + 16, y, W - M, y)
   doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...INK)
   doc.text(d.client.legal_name || d.client.name, M, y + 4.5)
-  doc.text(NUAGE_COMPANY.legalName, M + half + 16, y + 4.5)
+  doc.text(co.legalName, M + half + 16, y + 4.5)
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.3); doc.setTextColor(...MUTED)
   doc.text(`CPF/CNPJ: ${d.client.document || '__________________'}`, M, y + 8.8)
   if (d.client.legal_rep_name) doc.text(`Representante legal: ${d.client.legal_rep_name}`, M, y + 12.8)
-  doc.text(`CNPJ: ${NUAGE_COMPANY.cnpj} · ${NUAGE_COMPANY.tradeName}`, M + half + 16, y + 8.8)
-  doc.text(`Representante: ${NUAGE_COMPANY.representative}`, M + half + 16, y + 12.8)
+  doc.text(`CNPJ: ${co.cnpj} · ${co.tradeName}`, M + half + 16, y + 8.8)
+  doc.text(`Representante: ${co.representative}`, M + half + 16, y + 12.8)
 
   y += 26
   y = ensure(doc, y, 28)
@@ -347,6 +356,7 @@ export async function contractPdf(d: ContractPdfData) {
 // Extrato financeiro de um cliente
 // ======================================================================
 export interface StatementPdfData {
+  company?: { name?: string | null } | null
   client: { name: string; contact_name?: string | null; email?: string | null }
   period: string
   rows: { due: string; description: string; amount: number; status: string; paidAt: string | null; method: string | null }[]
@@ -357,7 +367,7 @@ export async function statementPdf(d: StatementPdfData) {
   const { jsPDF, autoTable } = await loadLibs()
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true })
   const W = doc.internal.pageSize.getWidth()
-  let y = await header(doc, 'Extrato financeiro', `${d.client.name} · ${d.period}`)
+  let y = await header(doc, 'Extrato financeiro', `${d.client.name} · ${d.period}`, d.company?.name)
 
   y = section(doc, 'Cliente', y + 2)
   y = keyValues(doc, [['Cliente', d.client.name], ['Contato', [d.client.contact_name, d.client.email].filter(Boolean).join(' · ') || '—']], y + 3)

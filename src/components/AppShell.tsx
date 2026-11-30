@@ -17,7 +17,7 @@ import { GlobalSearch } from './GlobalSearch'
  *  - celular (< 640px): botão hambúrguer que abre uma gaveta
  */
 export default function AppShell() {
-  const { profile, roleName, can, signOut, demo } = useAuth()
+  const { profile, roleName, company, isSuperAdmin, can, signOut, demo } = useAuth()
   const { theme, toggle: toggleTheme } = useTheme()
   const demoRolesQ = useTable('roles', { order: { column: 'sort' }, enabled: !!demo })
   // só aparece no menu o que a pessoa pode abrir (mesma regra do bloqueio das rotas)
@@ -96,7 +96,7 @@ export default function AppShell() {
           <div className="me">
             <span className="who">
               <b>{firstName}</b>
-              {role && <small>{role}</small>}
+              {(role || company) && <small>{[role, company?.name].filter(Boolean).join(' · ')}{isSuperAdmin ? ' · Super' : ''}</small>}
             </span>
             <span className="me-actions">
               <button type="button" className="theme-btn" onClick={toggleTheme}

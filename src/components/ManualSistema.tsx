@@ -73,6 +73,16 @@ const CONFIG_CONNECTIONS = [
     ondeUsado: 'Disparado automaticamente ao clicar em "Ativar contrato": cria o projeto "Onboarding · Cliente" em Projetos e gera todas as tarefas do checklist global + do checklist de cada serviço contratado com prazos calculados.',
   },
   {
+    aba: 'Dados da empresa',
+    paraQueServe: 'Armazena nome fantasia, razão social, CNPJ/CPF, representante legal, endereço e foro padrão da própria empresa.',
+    ondeUsado: 'Preenche automaticamente a CONTRATADA e o Foro nos PDFs de Contratos, identifica os Extratos financeiros em PDF e exibe o nome da empresa no link público de aprovação.',
+  },
+  {
+    aba: 'Empresas (Super-admin)',
+    paraQueServe: 'Visível apenas ao super-administrador para cadastrar novas empresas isoladas (com usuário administrador inicial) ou suspender/reativar acessos.',
+    ondeUsado: 'Garante isolamento multi-empresa completo: cada empresa enxerga somente os próprios usuários, clientes, contratos, financeiro, auditoria e notificações.',
+  },
+  {
     aba: 'Auditoria',
     paraQueServe: 'Registra de forma imutável quem criou, editou ou excluiu registros no sistema e permite exportar para CSV.',
     ondeUsado: 'Usada pelo administrador para rastrear alterações em contratos firmados ("Corrigir contrato"), lançamentos financeiros, permissões, clientes e tarefas.',
@@ -249,10 +259,10 @@ const SECTIONS: ManualSection[] = [
     route: '/contratos',
     icon: FileText,
     category: 'Relacionamento',
-    summary: 'Montagem comercial, geração de PDF fiel aos contratos da Nuage e disparo do onboarding.',
+    summary: 'Montagem comercial, geração de PDF jurídico e disparo do onboarding.',
     whatItDoes: [
-      'Puxa serviços, opções e entregáveis de Configurações > Serviços e preços e os dados jurídicos de Clientes.',
-      'Gera PDF com o texto integral e fiel dos modelos Agência Nuage, Social Media, Studio Nuage ou unificado (com valores por extenso, foro e testemunhas em branco).',
+      'Puxa serviços, opções e entregáveis de Configurações > Serviços e preços, os dados jurídicos de Clientes e a qualificação da CONTRATADA de Configurações > Dados da empresa.',
+      'Gera PDF com o texto integral dos modelos Agência, Social Media, Studio ou unificado (com valores por extenso, foro e testemunhas em branco).',
       'Ativar contrato congela valores, torna o cliente Ativo e cria automaticamente o projeto de Onboarding pelos Checklists configurados.',
     ],
     howToFeed: [

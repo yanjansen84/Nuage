@@ -267,6 +267,7 @@ function Historico({ payments, clientName, clientIdOf, onOpen, onGoMonth }: {
   onGoMonth: (ym: string) => void
 }) {
   const clients = useTable('clients', { order: { column: 'name' } })
+  const { company } = useAuth()
   const [period, setPeriod] = useState<'6' | '12' | 'all'>('12')
   const [client, setClient] = useState('')
   const [state, setState] = useState('')
@@ -307,6 +308,7 @@ function Historico({ payments, clientName, clientIdOf, onOpen, onGoMonth }: {
     try {
       const periodLabel = period === 'all' ? 'Todo o período' : `Últimos ${period} meses`
       await statementPdf({
+        company,
         client: c,
         period: state ? `${periodLabel} · ${PAY_STATUS[state].label.toLowerCase()}` : periodLabel,
         rows: [...L].reverse().map((p) => ({

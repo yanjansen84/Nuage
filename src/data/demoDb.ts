@@ -1,12 +1,13 @@
 // Banco em memória do modo demonstração. Imita as políticas RLS do
 // Supabase para que "Ver como" mostre exatamente o que cada cargo veria.
-import { DEMO_USER_ID, demoSeed } from '../lib/demo'
+import { DEMO_COMPANY_ID, DEMO_USER_ID, demoSeed } from '../lib/demo'
+import type { Company } from '../lib/types'
 import type { Db, Match } from './db'
 import type { ClientService, PublicApprovalInfo, Table, Tables } from './types'
 
 type Store = { [K in Table]: Tables[K][] }
 type AnyRow = Record<string, unknown>
-const KEY = 'nanu.demo.db.v9'
+const KEY = 'nanu.demo.db.v10'
 
 let store: Store = load()
 function load(): Store {
@@ -25,6 +26,10 @@ export function resetDemo() { store = demoSeed(); persist() }
 
 const rows = <T extends Table>(t: T) => store[t] as unknown as AnyRow[]
 const me = () => DEMO_USER_ID
+const myProfile = () => rows('profiles').find((x) => x.id === me())
+const myCompanyId = () => String(myProfile()?.company_id ?? DEMO_COMPANY_ID)
+const isSuperAdmin = () => Boolean(myProfile()?.is_super_admin)
+const companyActive = () => rows('companies').find((c) => c.id === myCompanyId())?.active !== false
 const today = () => new Date().toLocaleDateString('sv-SE')
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()))
 const delay = () => new Promise((r) => setTimeout(r, 120))
@@ -32,10 +37,11 @@ const DENIED = 'Você não tem permissão para esta ação.'
 
 // ---------- permissões efetivas ----------
 export function demoPerm(module: string) {
-  const p = rows('profiles').find((x) => x.id === me())
-  if (!p?.active) return { scope: 'none', w: false, d: false }
-  const rp = rows('role_permissions').find((x) => x.role === p.role && x.module === module)
-  const up = rows('user_permissions').find((x) => x.user_id === me() && x.module === module)
+  const p = myProfile()
+  if (!p?.active || !companyActive()) return { scope: 'none', w: false, d: false }
+  const cid = myCompanyId()
+  const rp = rows('role_permissions').find((x) => x.company_id === cid && x.role === p.role && x.module === module)
+  const up = rows('user_permissions').find((x) => x.company_id === cid && x.user_id === me() && x.module === module)
   const scope = (up?.scope ?? rp?.scope ?? 'none') as string
   return { scope, w: Boolean(up?.can_write ?? rp?.can_write ?? false), d: Boolean(up?.can_delete ?? rp?.can_delete ?? false) }
 }
@@ -58,6 +64,10 @@ const strategyMine = (s: AnyRow) => s.owner_id === me() || s.created_by === me()
 const visible = (table: Table, id: unknown) => rows(table).some((r) => r.id === id && canRead(table, r))
 
 function canRead(t: Table, r: AnyRow): boolean {
+  if (t === 'modules') return true
+  if (t === 'companies') return isSuperAdmin() || r.id === myCompanyId()
+  if (!companyActive()) return false
+  if ('company_id' in r && r.company_id !== myCompanyId()) return false
   switch (t) {
     case 'profile_details': return r.id === me() || read('equipe')
     case 'user_permissions': return r.user_id === me() || admin()
@@ -87,6 +97,9 @@ function canRead(t: Table, r: AnyRow): boolean {
 
 type Op = 'insert' | 'update' | 'delete'
 function canWrite(t: Table, r: AnyRow, op: Op): boolean {
+  if (t === 'companies') return op === 'update' && (isSuperAdmin() || (admin() && r.id === myCompanyId()))
+  if (!companyActive()) return false
+  if ('company_id' in r && r.company_id && r.company_id !== myCompanyId()) return false
   switch (t) {
     case 'profiles': return op === 'update' && (r.id === me() || admin())
     case 'profile_details': return op === 'update' && (r.id === me() || writeAll('equipe'))
@@ -149,6 +162,7 @@ const HAS_ID: Table[] = ['profiles', 'profile_details', 'options', 'services', '
 
 function defaults(t: Table, r: AnyRow): AnyRow {
   const out: AnyRow = { ...r }
+  if (t !== 'modules' && t !== 'companies') out.company_id ??= myCompanyId()
   if (HAS_ID.includes(t) && !out.id) out.id = uuid()
   if (['clients', 'campaigns', 'strategies', 'leads', 'contracts', 'projects', 'tasks', 'events', 'contents', 'bills', 'content_approval_links'].includes(t) && out.created_by === undefined) out.created_by = me()
   if (['clients', 'campaigns', 'strategies', 'leads', 'contracts', 'tasks', 'comments', 'events', 'contents', 'bills', 'content_approval_links', 'content_approvals', 'push_subscriptions'].includes(t) && !out.created_at) out.created_at = new Date().toISOString()
@@ -272,7 +286,7 @@ export const demoDb: Db = {
     rows(table).push(r); audit(table, 'insert', null, r)
     if (table === 'contents') logContent(r, undefined)
     if (table === 'roles') for (const m of rows('modules'))
-      rows('role_permissions').push({ role: r.key, module: m.key, scope: 'none', can_write: false, can_delete: false })
+      rows('role_permissions').push({ company_id: myCompanyId(), role: r.key, module: m.key, scope: 'none', can_write: false, can_delete: false })
     persist()
     return clone(r) as never
   },
@@ -296,16 +310,17 @@ export const demoDb: Db = {
   async upsert(table, row, onConflict) {
     const keys = onConflict.split(',').map((k) => k.trim())
     const m = Object.fromEntries(keys.map((k) => [k, (row as AnyRow)[k]])) as Match<typeof table>
-    const exists = rows(table).some((r) => matches(r, m as AnyRow))
+    const exists = rows(table).some((r) => matches(r, m as AnyRow) && canRead(table, r))
     if (exists) await demoDb.update(table, m, row)
     else await demoDb.insert(table, row)
   },
   async remove(table, match) {
     await delay()
     const list = rows(table)
+    const cid = myCompanyId()
     const targets = list.filter((r) => matches(r, match as AnyRow) && canRead(table, r))
     for (const r of targets) if (!canWrite(table, r, 'delete')) throw new Error(DENIED)
-    if (table === 'roles' && targets.some((x) => rows('profiles').some((p) => p.role === x.key)))
+    if (table === 'roles' && targets.some((x) => rows('profiles').some((p) => p.company_id === cid && p.role === x.key)))
       throw new Error('Este cargo ainda está atribuído a pessoas da equipe. Troque o cargo delas antes de excluir')
     // integridade: cliente com contrato não pode ser apagado (on delete restrict)
     if (table === 'clients' && targets.some((c) => rows('contracts').some((k) => k.client_id === c.id)))
@@ -317,7 +332,10 @@ export const demoDb: Db = {
       store[t] = rows(t).filter((x) => !ids.includes(x.task_id)) as never
     if (table === 'tasks') store.tasks = rows('tasks').filter((x) => !ids.includes(x.parent_id)) as never
     if (table === 'contents') store.content_history = rows('content_history').filter((x) => !ids.includes(x.content_id)) as never
-    if (table === 'roles') { const keys = targets.map((x) => x.key); store.role_permissions = rows('role_permissions').filter((x) => !keys.includes(x.role)) as never }
+    if (table === 'roles') {
+      const keys = targets.map((x) => x.key)
+      store.role_permissions = rows('role_permissions').filter((x) => !(x.company_id === cid && keys.includes(x.role))) as never
+    }
     if (table === 'contracts') store.contract_items = rows('contract_items').filter((x) => !ids.includes(x.contract_id)) as never
     if (table === 'service_offers') store.offer_prices = rows('offer_prices').filter((x) => !ids.includes(x.offer_id)) as never
     persist()
@@ -331,7 +349,8 @@ export const demoDb: Db = {
     const items = rows('contract_items').filter((i) => i.contract_id === c.id)
     if (!items.length) throw new Error('Adicione ao menos um serviço ao contrato')
     Object.assign(c, { status: 'ativo', activated_at: new Date().toISOString(), start_date: c.start_date ?? today() })
-    const opt = (set: string, label?: string) => rows('options').filter((o) => o.set_key === set && (!label || o.label === label))
+    const cid = myCompanyId()
+    const opt = (set: string, label?: string) => rows('options').filter((o) => o.company_id === cid && o.set_key === set && (!label || o.label === label))
       .sort((a, b) => Number(a.sort) - Number(b.sort))[0]?.id ?? null
     const client = rows('clients').find((x) => x.id === c.client_id)!
     client.status_id = opt('client_status', 'Ativo') ?? client.status_id
@@ -341,11 +360,11 @@ export const demoDb: Db = {
     }
     const owner = ownerId ?? me()
     const pid = uuid()
-    rows('projects').push({ id: pid, client_id: c.client_id, service_id: null, contract_id: c.id, name: `Onboarding · ${client.name}`,
+    rows('projects').push({ company_id: cid, id: pid, client_id: c.client_id, service_id: null, contract_id: c.id, name: `Onboarding · ${client.name}`,
       description: null, objective: 'Colocar o cliente em operação', owner_id: owner, status_id: opt('project_status'),
       priority: 'alta', start_date: today(), due_date: null, created_by: me() })
     const svcIds = items.map((i) => i.service_id)
-    const tpls = rows('checklist_templates').filter((t) => t.active && (t.service_id === null || svcIds.includes(t.service_id)))
+    const tpls = rows('checklist_templates').filter((t) => t.company_id === cid && t.active && (t.service_id === null || svcIds.includes(t.service_id)))
     const tItems = rows('checklist_template_items').filter((i) => tpls.some((t) => t.id === i.template_id))
       .sort((a, b) => Number(a.sort) - Number(b.sort))
     for (const it of tItems) {
@@ -358,9 +377,10 @@ export const demoDb: Db = {
   },
   async clientServices() {
     await delay()
-    if (!read('clientes')) return []
+    if (!read('clientes') || !companyActive()) return []
+    const cid = myCompanyId()
     const out: ClientService[] = []
-    for (const c of rows('contracts').filter((k) => k.status === 'ativo'))
+    for (const c of rows('contracts').filter((k) => k.company_id === cid && k.status === 'ativo'))
       for (const i of rows('contract_items').filter((x) => x.contract_id === c.id)) {
         const s = rows('services').find((x) => x.id === i.service_id)
         const o = rows('service_offers').find((x) => x.id === i.offer_id)
@@ -370,16 +390,56 @@ export const demoDb: Db = {
   },
   async createUser({ email, name, role }) {
     await delay()
-    if (!admin()) throw new Error('Apenas administradores podem criar usuários')
+    if (!admin() || !companyActive()) throw new Error('Apenas administradores podem criar usuários')
     if (rows('profile_details').some((d) => d.email === email)) throw new Error('Já existe um usuário com este e-mail.')
     const id = uuid()
-    rows('profiles').push({ id, name, role, link: 'Efetivo', active: true, weekly_capacity_hours: null })
-    rows('profile_details').push({ id, email, phone: null, insta: null, x: null })
+    const cid = myCompanyId()
+    rows('profiles').push({ id, company_id: cid, name, role, link: 'Efetivo', active: true, weekly_capacity_hours: null })
+    rows('profile_details').push({ id, company_id: cid, email, phone: null, insta: null, x: null })
     audit('profiles', 'insert', null, { id, name, role }); persist()
     // no demo não há login real: a senha é só ilustrativa (no sistema real, quem gera é o servidor)
     const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#$%&*!?'
     const password = Array.from(crypto.getRandomValues(new Uint32Array(14)), (n) => abc[n % abc.length]).join('')
     return { id, email, password }
+  },
+  async createCompany(input) {
+    await delay()
+    if (!isSuperAdmin()) throw new Error('Apenas o super-administrador pode gerenciar empresas')
+    const cid = uuid()
+    const comp: Tables['companies'] = {
+      id: cid,
+      name: input.name,
+      legal_name: input.legal_name ?? null,
+      document: input.document ?? null,
+      representative_name: input.representative_name ?? null,
+      representative_cpf: input.representative_cpf ?? null,
+      address: input.address ?? null,
+      phone: input.phone ?? null,
+      email: input.email ?? null,
+      default_forum_city: input.default_forum_city || 'São Luís - MA',
+      active: true,
+      created_at: new Date().toISOString(),
+    }
+    store.companies.push(comp)
+    rows('roles').push({ company_id: cid, key: 'ceo', name: 'Administrador / CEO / Gestor', sort: 1 })
+    for (const m of rows('modules'))
+      rows('role_permissions').push({ company_id: cid, role: 'ceo', module: m.key, scope: 'all', can_write: true, can_delete: true })
+    const uid = uuid()
+    rows('profiles').push({ id: uid, company_id: cid, name: input.admin_name, role: 'ceo', link: 'Efetivo', active: true, weekly_capacity_hours: null })
+    rows('profile_details').push({ id: uid, company_id: cid, email: input.admin_email, phone: null, insta: null, x: null })
+    persist()
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#$%&*!?'
+    const password = Array.from(crypto.getRandomValues(new Uint32Array(14)), (n) => abc[n % abc.length]).join('')
+    return { company: clone(comp), admin: { id: uid, email: input.admin_email, password } }
+  },
+  async updateCompany(input) {
+    await delay()
+    if (!isSuperAdmin() && !(admin() && input.id === myCompanyId())) throw new Error(DENIED)
+    const c = rows('companies').find((x) => x.id === input.id)
+    if (!c) throw new Error('Empresa não encontrada')
+    Object.assign(c, input)
+    persist()
+    return clone(c) as unknown as Tables['companies']
   },
   async refreshNotifications() { await delay(); return 0 },
   async markAllNotificationsRead() {
@@ -397,11 +457,14 @@ export const demoDb: Db = {
     if (!link) return null
     const c = rows('contents').find((x) => x.id === link.content_id)
     if (!c) return null
+    const comp = rows('companies').find((co) => co.id === c.company_id)
+    if (comp && !comp.active) return null
     const cl = rows('clients').find((x) => x.id === c.client_id)
     const fmt = rows('options').find((x) => x.id === c.format_id)
     const st = rows('options').find((x) => x.id === c.status_id)
     const apr = rows('content_approvals').find((a) => a.link_id === link.id)
     return {
+      company_name: (comp?.name as string) ?? null,
       content_id: String(c.id), title: String(c.title), client_name: (cl?.name as string) ?? null,
       format_label: (fmt?.label as string) ?? null, status_label: (st?.label as string) ?? null, status_color: (st?.color as string) ?? null,
       channel: (c.channel as string) ?? null, objective: (c.objective as string) ?? null, caption: (c.caption as string) ?? null,
@@ -424,10 +487,10 @@ export const demoDb: Db = {
     const c = rows('contents').find((x) => x.id === link.content_id)
     if (!c) throw new Error('Conteúdo não encontrado')
     rows('content_approvals').push(defaults('content_approvals', {
-      link_id: link.id, content_id: c.id, decision, reviewer_name: name, comment: body,
+      company_id: c.company_id, link_id: link.id, content_id: c.id, decision, reviewer_name: name, comment: body,
     }))
     const targetLabel = decision === 'aprovado' ? 'Aprovado' : 'Ajustes'
-    const st = rows('options').find((o) => o.set_key === 'content_status' && o.label === targetLabel)
+    const st = rows('options').find((o) => o.company_id === c.company_id && o.set_key === 'content_status' && o.label === targetLabel)
     if (st && st.id !== c.status_id) {
       const prev = c.status_id
       c.status_id = st.id
@@ -439,10 +502,15 @@ export const demoDb: Db = {
   currentUserId: () => DEMO_USER_ID,
 }
 
+/** Empresa ativa do usuário atual no demo. */
+export function demoCompany(): Company | null {
+  return clone((rows('companies').find((c) => c.id === myCompanyId()) as unknown as Company) ?? null)
+}
+
 /** No demo, o cargo escolhido em "Ver como" vira o cargo do seu usuário. */
 export function setDemoRole(role: string) {
   const p = rows('profiles').find((x) => x.id === DEMO_USER_ID)
-  if (p) { p.role = role; persist() }
+  if (p) { p.role = role; p.is_super_admin = role === 'ceo'; persist() }
 }
 export function demoPermissionsList() {
   return rows('modules').sort((a, b) => Number(a.sort) - Number(b.sort)).map((m) => {
@@ -453,6 +521,8 @@ export function demoPermissionsList() {
 
 /** Cargos existentes no demo (inclui os criados pelo administrador). */
 export function demoRoles() {
-  return (rows('roles') as unknown as { key: string; name: string; sort: number }[])
+  const cid = myCompanyId()
+  return (rows('roles') as unknown as { company_id?: string; key: string; name: string; sort: number }[])
+    .filter((r) => r.company_id === cid)
     .slice().sort((a, b) => a.sort - b.sort)
 }

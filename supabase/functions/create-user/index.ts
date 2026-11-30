@@ -75,12 +75,17 @@ Deno.serve(async (req) => {
   const anon = Deno.env.get('SUPABASE_ANON_KEY')!
   const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 
-  // 1. Quem está chamando é administrador?
+  // 1. Quem está chamando é administrador ativo? Qual é a empresa dele?
   const asCaller = createClient(url, anon, {
     global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
   })
-  const { data: isAdmin, error: permErr } = await asCaller.rpc('is_admin')
-  if (permErr || !isAdmin) return json(req, { error: 'Apenas administradores podem criar usuários' }, 403)
+  const [{ data: isAdmin, error: permErr }, { data: authData, error: authErr }] = await Promise.all([
+    asCaller.rpc('is_admin'),
+    asCaller.auth.getUser(),
+  ])
+  if (permErr || !isAdmin || authErr || !authData?.user) {
+    return json(req, { error: 'Apenas administradores podem criar usuários' }, 403)
+  }
 
   // 2. Dados do novo usuário
   let body: { email?: string; name?: string; role?: string }
@@ -97,17 +102,37 @@ Deno.serve(async (req) => {
   if (name.length > 120) return json(req, { error: 'Nome muito longo' }, 400)
 
   const admin = createClient(url, service, { auth: { persistSession: false } })
-  const { data: roleRow } = await admin.from('roles').select('key').eq('key', role).maybeSingle()
-  if (!roleRow) return json(req, { error: 'Cargo informado não existe no sistema' }, 400)
+  const { data: callerProfile } = await admin
+    .from('profiles')
+    .select('company_id, active')
+    .eq('id', authData.user.id)
+    .maybeSingle()
+  if (!callerProfile?.company_id || !callerProfile.active) {
+    return json(req, { error: 'Perfil do administrador inválido ou inativo' }, 403)
+  }
+  const companyId = callerProfile.company_id
 
-  // 3. Cria o usuário já confirmado, com cargo e senha provisória
+  const { data: companyRow } = await admin.from('companies').select('id, active').eq('id', companyId).maybeSingle()
+  if (!companyRow?.active) {
+    return json(req, { error: 'Empresa inativa' }, 403)
+  }
+
+  const { data: roleRow } = await admin
+    .from('roles')
+    .select('key')
+    .eq('company_id', companyId)
+    .eq('key', role)
+    .maybeSingle()
+  if (!roleRow) return json(req, { error: 'Cargo informado não existe nesta empresa' }, 400)
+
+  // 3. Cria o usuário já confirmado, vinculado à empresa do administrador
   const password = temporaryPassword()
   const { data, error } = await admin.auth.admin.createUser({
     email,
     password,
     email_confirm: true,
     user_metadata: { name, must_change_password: true },
-    app_metadata: { role },
+    app_metadata: { role, company_id: companyId },
   })
   if (error || !data?.user) {
     console.error('Falha no createUser:', error?.message)
@@ -117,10 +142,13 @@ Deno.serve(async (req) => {
     }, already ? 409 : 400)
   }
 
-  // 4. O trigger handle_new_user já cria o perfil com o cargo; garante nome/cargo/ativo
-  const { error: profErr } = await admin.from('profiles').update({ role, name, active: true }).eq('id', data.user.id)
-  if (profErr) {
-    console.error('Falha ao atualizar profiles:', profErr.message)
+  // 4. O trigger handle_new_user já cria o perfil com empresa/cargo; garante nome/cargo/ativo/empresa
+  const [{ error: profErr }, { error: detErr }] = await Promise.all([
+    admin.from('profiles').update({ company_id: companyId, role, name, active: true }).eq('id', data.user.id),
+    admin.from('profile_details').update({ company_id: companyId }).eq('id', data.user.id),
+  ])
+  if (profErr || detErr) {
+    console.error('Falha ao atualizar profiles:', profErr?.message ?? detErr?.message)
     // não deixa um login órfão sem perfil válido
     await admin.auth.admin.deleteUser(data.user.id)
     return json(req, { error: 'Erro ao inicializar o perfil do usuário' }, 500)

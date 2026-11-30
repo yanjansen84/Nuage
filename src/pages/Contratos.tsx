@@ -70,7 +70,8 @@ export function ContratoEditor() {
   const { id } = useParams()
   const isNew = !id || id === 'novo'
   const [sp] = useSearchParams()
-  const { can } = useAuth()
+  const { can, company } = useAuth()
+  const defaultForum = company?.default_forum_city?.trim() || 'São Luís - MA'
   const navigate = useNavigate()
   const run = useRun()
   const { confirm, toast } = useFeedback()
@@ -96,7 +97,7 @@ export function ContratoEditor() {
     due_day: '10', payment_method: 'pix', installments: '1', payment_terms: '', notes: '',
     templates: ['agencia'] as ContractTemplateKey[], platforms: '', publisher: 'contratada',
     video_quantity: '', shooting_location: '', first_payment_date: '', billing_periodicity: 'Mensal',
-    portfolio_authorized: true, forum_city: 'São Luís - MA',
+    portfolio_authorized: true, forum_city: defaultForum,
   })
   const [templatesTouched, setTemplatesTouched] = useState(!isNew)
   const [items, setItems] = useState<DraftItem[]>([])
@@ -118,12 +119,12 @@ export function ContratoEditor() {
       templates: fallbackTemplates, platforms: k.platforms ?? '', publisher: k.publisher ?? 'contratada',
       video_quantity: k.video_quantity?.toString() ?? '', shooting_location: k.shooting_location ?? '',
       first_payment_date: k.first_payment_date ?? '', billing_periodicity: k.billing_periodicity ?? '',
-      portfolio_authorized: k.portfolio_authorized ?? true, forum_city: k.forum_city || 'São Luís - MA',
+      portfolio_authorized: k.portfolio_authorized ?? true, forum_city: k.forum_city || defaultForum,
     })
     setTemplatesTouched(true)
     setItems(loadedItems)
     setLoaded(true)
-  }, [isNew, loaded, k, finance, savedItems.data, services.data])
+  }, [isNew, loaded, k, finance, savedItems.data, services.data, defaultForum])
 
   const priceOf = (offerId: string | null) => prices.data?.find((p) => p.offer_id === offerId)?.price ?? null
 
@@ -198,7 +199,7 @@ export function ContratoEditor() {
       first_payment_date: f.first_payment_date || null,
       billing_periodicity: nn(f.billing_periodicity),
       portfolio_authorized: f.portfolio_authorized,
-      forum_city: f.forum_city.trim() || 'São Luís - MA',
+      forum_city: f.forum_city.trim() || defaultForum,
     }
     const r = await run(async () => {
       const cid = isNew ? (await db.insert('contracts', header)).id : (await db.update('contracts', { id: k!.id }, header), k!.id)
@@ -241,6 +242,7 @@ export function ContratoEditor() {
     try {
       const billingLabel = { recorrente: 'Mensal', pacote: 'Pacote', avulso: 'Avulso' } as const
       await contractPdf({
+        company,
         client: c,
         status: k ? CONTRACT_STATUS[k.status].label : 'Rascunho',
         templates: selectedTemplates,
@@ -265,7 +267,7 @@ export function ContratoEditor() {
           videoQuantity: selectedTemplates.includes('studio') ? num(f.video_quantity) : null,
           shootingLocation: selectedTemplates.includes('studio') ? nn(f.shooting_location) : null,
           portfolioAuthorized: f.portfolio_authorized,
-          forumCity: f.forum_city.trim() || 'São Luís - MA',
+          forumCity: f.forum_city.trim() || defaultForum,
         },
       })
     } catch {
@@ -415,7 +417,7 @@ export function ContratoEditor() {
                   <Field label="Responsável pela publicação (2.13)">
                     <Select value={f.publisher} onChange={set('publisher')} disabled={termsLocked}
                       options={[
-                        { value: 'contratada', label: 'CONTRATADA (Nuage)' },
+                        { value: 'contratada', label: `CONTRATADA (${company?.name || 'Agência'})` },
                         { value: 'contratante', label: 'CONTRATANTE (Cliente)' },
                       ]} />
                   </Field>
@@ -430,7 +432,7 @@ export function ContratoEditor() {
                     onChange={(e) => setF({ ...f, video_quantity: maskInteger(e.target.value) })} placeholder="Ex.: 5" />
                 </Field>
                 <Field label="Local de captação">
-                  <input value={f.shooting_location} onChange={set('shooting_location')} disabled={termsLocked} placeholder="Ex.: Estúdio Nuage / Sede do cliente" />
+                  <input value={f.shooting_location} onChange={set('shooting_location')} disabled={termsLocked} placeholder="Ex.: Estúdio / Sede do cliente" />
                 </Field>
               </div>
             )}
@@ -445,12 +447,12 @@ export function ContratoEditor() {
               <Field label="Parcelas"><input type="text" inputMode="numeric" value={f.installments} onChange={(e) => setF({ ...f, installments: maskInteger(e.target.value) })} placeholder="1" disabled={termsLocked} /></Field>
               <Field label="Data do 1º pagamento"><input type="date" value={f.first_payment_date} onChange={set('first_payment_date')} disabled={termsLocked} /></Field>
               <Field label="Periodicidade"><input value={f.billing_periodicity} onChange={set('billing_periodicity')} disabled={termsLocked} placeholder="Ex.: Mensal, Pacote único" /></Field>
-              <Field label="Uso em portfólio Nuage">
+              <Field label="Uso em portfólio">
                 <Select value={f.portfolio_authorized ? 'sim' : 'nao'} disabled={termsLocked}
                   onChange={(e) => setF({ ...f, portfolio_authorized: e.target.value === 'sim' })}
                   options={[{ value: 'sim', label: 'AUTORIZO' }, { value: 'nao', label: 'NÃO AUTORIZO' }]} />
               </Field>
-              <Field label="Foro (Cidade / UF)"><input value={f.forum_city} onChange={set('forum_city')} disabled={termsLocked} placeholder="São Luís - MA" /></Field>
+              <Field label="Foro (Cidade / UF)"><input value={f.forum_city} onChange={set('forum_city')} disabled={termsLocked} placeholder={defaultForum} /></Field>
             </div>
             {end && <p className="money-note">Prazo mínimo até {fdFull(end)}{f.renewal === 'automatica' ? ', renova automaticamente se não houver pedido de encerramento' : ''}.</p>}
             <Field label="Condições de pagamento"><input value={f.payment_terms} onChange={set('payment_terms')} placeholder="Ex.: parcelamento via Pix em 2x" disabled={termsLocked} /></Field>

@@ -16,15 +16,20 @@ export function Unconfigured() {
 }
 
 export function Pending() {
-  const { profile, signOut } = useAuth()
+  const { profile, company, signOut } = useAuth()
+  const suspended = company && !company.active
   return (
     <div className="state">
-      <h1>Acesso pendente</h1>
+      <h1>{suspended ? 'Empresa desativada' : 'Acesso pendente'}</h1>
       <p className="mu">
-        {profile && !profile.active
-          ? 'Seu usuário está desativado ou ainda sem cargo definido.'
-          : 'Seu usuário ainda não tem perfil.'}{' '}
-        Fale com o administrador da Nuage.
+        {suspended
+          ? `O acesso da empresa ${company.name} está temporariamente suspenso. Fale com o suporte do Na.Nu.`
+          : <>
+              {profile && !profile.active
+                ? 'Seu usuário está desativado ou ainda sem cargo definido.'
+                : 'Seu usuário ainda não tem perfil.'}{' '}
+              Fale com o administrador da sua empresa.
+            </>}
       </p>
       <div className="bar" style={{ justifyContent: 'center' }}>
         <button className="btn" onClick={signOut}>Sair</button>

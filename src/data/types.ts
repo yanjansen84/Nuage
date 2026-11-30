@@ -4,19 +4,35 @@ export type BillingType = 'recorrente' | 'pacote' | 'avulso'
 
 export interface Row { id: string }
 
+export interface Company extends Row {
+  name: string
+  legal_name: string | null
+  document: string | null
+  representative_name: string | null
+  representative_cpf: string | null
+  address: string | null
+  phone: string | null
+  email: string | null
+  default_forum_city: string
+  active: boolean
+  created_at: string
+}
+
 export interface ProfileRow extends Row {
+  company_id?: string
   name: string
   role: string | null
   link: 'Efetivo' | 'Estagiário'
   active: boolean
   weekly_capacity_hours: number | null
+  is_super_admin?: boolean
 }
 export interface ProfileDetails extends Row {
   phone: string | null; email: string | null; insta: string | null; x: string | null
 }
-export interface RoleRow { key: string; name: string; sort: number }
+export interface RoleRow { company_id?: string; key: string; name: string; sort: number }
 export interface ModuleRow { key: string; name: string; sort: number }
-export interface RolePermission { role: string; module: string; scope: 'none' | 'own' | 'all'; can_write: boolean; can_delete: boolean }
+export interface RolePermission { company_id?: string; role: string; module: string; scope: 'none' | 'own' | 'all'; can_write: boolean; can_delete: boolean }
 export interface UserPermission { user_id: string; module: string; scope: 'none' | 'own' | 'all' | null; can_write: boolean | null; can_delete: boolean | null }
 
 export interface OptionRow extends Row {
@@ -119,6 +135,7 @@ export interface ContentApproval extends Row {
   link_id: string; content_id: string; decision: 'aprovado' | 'ajustes'; reviewer_name: string; comment: string | null; created_at: string
 }
 export interface PublicApprovalInfo {
+  company_name?: string | null
   content_id: string; title: string; client_name: string | null; format_label: string | null
   status_label: string | null; status_color: string | null; channel: string | null; objective: string | null
   caption: string | null; links: string | null; publish_date: string | null; publish_time: string | null
@@ -158,6 +175,7 @@ export interface AuditEntry {
 export interface ClientService { client_id: string; service_id: string; service_name: string; offer_label: string | null; contract_status: string }
 
 export interface Tables {
+  companies: Company
   profiles: ProfileRow
   profile_details: ProfileDetails
   roles: RoleRow

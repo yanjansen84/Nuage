@@ -50,9 +50,11 @@ export default function AprovacaoPublica() {
 
   return (
     <div style={{ minHeight: '100dvh', background: 'var(--bg)' }}>
-      <header style={{ background: 'var(--ink)', padding: '14px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <header style={{ background: 'var(--ink)', padding: '14px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <img src={logoBranco} alt="Na.Nu" width={1200} height={309} style={{ height: 24, width: 'auto' }} />
-        <span style={{ color: 'rgba(255,255,255,.72)', fontSize: 13 }}>Aprovação de conteúdo</span>
+        <span style={{ color: 'rgba(255,255,255,.78)', fontSize: 13 }}>
+          {info?.company_name ? `${info.company_name} · Aprovação de conteúdo` : 'Aprovação de conteúdo'}
+        </span>
       </header>
       <div className="strip" />
 
@@ -60,7 +62,7 @@ export default function AprovacaoPublica() {
         {loading ? <Loading /> : notFound || !info ? (
           <div className="panel" style={{ textAlign: 'center', padding: 32 }}>
             <h1>Link inválido ou expirado</h1>
-            <p className="mu">Este link de aprovação foi revogado, expirou ou não existe. Solicite um novo link à equipe da Nuage.</p>
+            <p className="mu">Este link de aprovação foi revogado, expirou ou não existe. Solicite um novo link à equipe responsável.</p>
           </div>
         ) : (
           <div className="panel" style={{ display: 'grid', gap: 16 }}>

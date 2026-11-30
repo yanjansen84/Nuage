@@ -24,14 +24,16 @@ Deno.serve(async (req) => {
 
   webpush.setVapidDetails(subject, pub, priv)
 
-  let body: { record?: { id?: string; user_id?: string; title?: string; body?: string | null; link?: string | null }; user_id?: string; title?: string; body?: string | null; link?: string | null }
+  let body: { record?: { id?: string; company_id?: string; user_id?: string; title?: string; body?: string | null; link?: string | null }; company_id?: string; user_id?: string; title?: string; body?: string | null; link?: string | null }
   try { body = await req.json() } catch { return new Response('Bad Request', { status: 400 }) }
 
   const n = body.record ?? body
   if (!n.user_id || !n.title) return new Response(JSON.stringify({ skipped: 'missing user_id or title' }), { status: 200 })
 
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, service, { auth: { persistSession: false } })
-  const { data: subs } = await admin.from('push_subscriptions').select('id, endpoint, p256dh, auth').eq('user_id', n.user_id)
+  let subQ = admin.from('push_subscriptions').select('id, endpoint, p256dh, auth').eq('user_id', n.user_id)
+  if (n.company_id) subQ = subQ.eq('company_id', n.company_id)
+  const { data: subs } = await subQ
   if (!subs?.length) return new Response(JSON.stringify({ sent: 0 }), { status: 200 })
 
   const payload = JSON.stringify({ title: n.title, body: n.body ?? null, link: n.link ?? '/', tag: n.id ?? undefined })

@@ -2,9 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { Session } from '@supabase/supabase-js'
 import { isConfigured, isDemo, supabase } from './supabase'
 import { useQueryClient } from '@tanstack/react-query'
-import { demoProfile } from './demo'
-import { demoPermissionsList, demoRoles, setDemoRole as demoDbSetRole } from '../data/demoDb'
-import type { ModuleKey, Permission, Profile } from './types'
+import { DEMO_COMPANY_ID, demoProfile } from './demo'
+import { demoCompany, demoPermissionsList, demoRoles, setDemoRole as demoDbSetRole } from '../data/demoDb'
+import type { Company, ModuleKey, Permission, Profile } from './types'
 
 interface DemoControls {
   role: string
@@ -18,6 +18,8 @@ interface AuthState {
   status: Status
   session: Session | null
   profile: Profile | null
+  company: Company | null
+  isSuperAdmin: boolean
   roleName: string | null
   /** true quando a pessoa chegou por link de convite/recuperação e precisa definir senha */
   needsPassword: boolean
@@ -42,6 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [demoRole, setDemoRole] = useState('ceo')
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
+  const [company, setCompany] = useState<Company | null>(null)
   const [roleName, setRoleName] = useState<string | null>(null)
   const [perms, setPerms] = useState<Permission[]>([])
   const qc = useQueryClient()
@@ -49,25 +52,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const load = useCallback(async (s: Session | null) => {
     setSession(s)
-    if (!s) { setProfile(null); setPerms([]); setNeedsPassword(false); setStatus('signed-out'); return }
+    if (!s) {
+      setProfile(null); setCompany(null); setRoleName(null); setPerms([]); setNeedsPassword(false)
+      setStatus('signed-out'); return
+    }
     // usuário criado pelo admin com senha provisória: troca obrigatória no primeiro acesso
     if (s.user.user_metadata?.must_change_password) setNeedsPassword(true)
     const [{ data: p }, { data: pm }] = await Promise.all([
-      supabase.from('profiles').select('id,name,role,link,active').eq('id', s.user.id).maybeSingle(),
+      supabase.from('profiles').select('id,name,role,link,active,company_id,is_super_admin').eq('id', s.user.id).maybeSingle(),
       supabase.rpc('my_permissions'),
     ])
-    setProfile(p as Profile | null)
+    const prof = p as Profile | null
+    setProfile(prof)
     setPerms((pm ?? []) as Permission[])
-    if (p?.role) {
-      const { data: r } = await supabase.from('roles').select('name').eq('key', p.role).maybeSingle()
-      setRoleName(r?.name ?? p.role)
+
+    let comp: Company | null = null
+    if (prof?.company_id) {
+      const { data: c } = await supabase.from('companies').select('*').eq('id', prof.company_id).maybeSingle()
+      comp = (c as Company | null) ?? null
     }
-    setStatus(p && p.active && p.role ? 'ready' : 'pending')
+    setCompany(comp)
+
+    if (prof?.role) {
+      let rq = supabase.from('roles').select('name').eq('key', prof.role)
+      if (prof.company_id) rq = rq.eq('company_id', prof.company_id)
+      const { data: r } = await rq.maybeSingle()
+      setRoleName(r?.name ?? prof.role)
+    } else {
+      setRoleName(null)
+    }
+    setStatus(prof && prof.active && prof.role && (!comp || comp.active) ? 'ready' : 'pending')
   }, [])
 
   const applyDemo = useCallback((role: string) => {
     setDemoRole(role)
-    setProfile(demoProfile(role))
+    setProfile({ ...demoProfile(role), company_id: DEMO_COMPANY_ID, is_super_admin: role === 'ceo' })
+    setCompany(demoCompany())
     demoDbSetRole(role)
     setPerms(demoPermissionsList() as Permission[])
     setRoleName(demoRoles().find((r) => r.key === role)?.name ?? role)
@@ -100,7 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const byModule = useMemo(() => new Map(perms.map((p) => [p.module, p])), [perms])
 
   const value = useMemo<AuthState>(() => ({
-    status, session, profile, roleName, needsPassword,
+    status, session, profile, company, isSuperAdmin: Boolean(profile?.is_super_admin), roleName, needsPassword,
     can: (m, action = 'read') => {
       const p = byModule.get(m)
       if (!p || p.scope === 'none') return false
@@ -112,7 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signOut: async () => {
       if (isDemo) {
         try { sessionStorage.removeItem('nanu.demo') } catch { /* ignora */ }
-        setProfile(null); setPerms([]); setStatus('signed-out'); return
+        setProfile(null); setCompany(null); setRoleName(null); setPerms([]); setStatus('signed-out'); return
       }
       await supabase.auth.signOut()
     },
@@ -122,7 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     clearNeedsPassword: () => setNeedsPassword(false),
     demo: isDemo ? { role: demoRole, setRole: applyDemo, signIn: () => applyDemo(demoRole) } : null,
-  }), [status, session, profile, roleName, needsPassword, byModule, load, demoRole, applyDemo])
+  }), [status, session, profile, company, roleName, needsPassword, byModule, load, demoRole, applyDemo])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

@@ -2,12 +2,38 @@ import type { ContractTemplateKey } from '../data/types'
 import { fdFull, money } from '../ui/kit'
 import { numeroComExtenso, valorPorExtenso } from './extenso'
 
-export const NUAGE_COMPANY = {
+export interface ContractCompanyInfo {
+  legalName: string
+  cnpj: string
+  tradeName: string
+  shortTradeName: string
+  representative: string
+}
+
+export const NUAGE_COMPANY: ContractCompanyInfo = {
   legalName: '54.970.818 HARCLISSON MAGNO DE SOUSA VIANA',
   cnpj: '54.970.818/0001-66',
   tradeName: 'NUAGE — Comunicação Criativa',
   shortTradeName: 'NUAGE',
   representative: 'Harclisson Magno de Sousa Viana',
+}
+
+export function toContractCompanyInfo(c?: {
+  name?: string | null
+  legal_name?: string | null
+  document?: string | null
+  representative_name?: string | null
+} | null): ContractCompanyInfo {
+  if (!c?.name?.trim()) return NUAGE_COMPANY
+  const name = c.name.trim()
+  const short = name.split('—')[0].split(' - ')[0].trim() || name
+  return {
+    legalName: c.legal_name?.trim() || name,
+    cnpj: c.document?.trim() || '__________________',
+    tradeName: name,
+    shortTradeName: short,
+    representative: c.representative_name?.trim() || '__________________',
+  }
 }
 
 export interface ContractClause {
@@ -29,6 +55,7 @@ export interface ContractClientInfo {
 }
 
 export interface ContractDocContext {
+  company?: ContractCompanyInfo | null
   client: ContractClientInfo
   templates: ContractTemplateKey[]
   items: { service: string; option: string | null; quantity: number; billing: string; price: number }[]
@@ -106,11 +133,12 @@ function vars(ctx: ContractDocContext) {
   const phone = c.phone?.trim() || '____________________'
   const legalName = c.legal_name?.trim() || c.name
 
+  const co = ctx.company ?? NUAGE_COMPANY
   const contratanteLine = `CONTRATANTE: ${legalName}, inscrito(a) no CPF/CNPJ sob o nº ${doc}, com endereço em ${addr}, neste ato representado(a), quando aplicável, por ${repName}, inscrito(a) no CPF sob o nº ${repCpf}, e-mail ${email} e telefone ${phone}.`
-  const contratadaLine = `CONTRATADA: ${NUAGE_COMPANY.legalName}, inscrita no CNPJ sob o nº ${NUAGE_COMPANY.cnpj}, sob o nome fantasia ${NUAGE_COMPANY.shortTradeName}, neste ato representada por ${NUAGE_COMPANY.representative}, doravante denominada simplesmente NUAGE ou CONTRATADA.`
+  const contratadaLine = `CONTRATADA: ${co.legalName}, inscrita no CNPJ sob o nº ${co.cnpj}, sob o nome fantasia ${co.shortTradeName}, neste ato representada por ${co.representative}, doravante denominada simplesmente ${co.shortTradeName} ou CONTRATADA.`
 
   const portfolioLines = [
-    `${ctx.portfolioAuthorized ? '[ X ]' : '[   ]'} AUTORIZO a utilização dos materiais produzidos para fins de portfólio e divulgação institucional da NUAGE.`,
+    `${ctx.portfolioAuthorized ? '[ X ]' : '[   ]'} AUTORIZO a utilização dos materiais produzidos para fins de portfólio e divulgação institucional da ${co.shortTradeName}.`,
     `${!ctx.portfolioAuthorized ? '[ X ]' : '[   ]'} NÃO AUTORIZO a utilização dos materiais produzidos para fins de divulgação ou portfólio.`,
   ]
 

@@ -11,6 +11,21 @@ export interface NewUserInput { email: string; name: string; role: string }
 /** Resultado da criação: a senha provisória só existe aqui (não fica salva em lugar nenhum). */
 export interface NewUserResult { id: string; email: string; password: string }
 
+export interface NewCompanyInput {
+  name: string
+  legal_name?: string | null
+  document?: string | null
+  representative_name?: string | null
+  representative_cpf?: string | null
+  address?: string | null
+  phone?: string | null
+  email?: string | null
+  default_forum_city?: string | null
+  admin_name: string
+  admin_email: string
+}
+export interface NewCompanyResult { company: Tables['companies']; admin: NewUserResult }
+
 export interface Db {
   list<T extends Table>(table: T, match?: Match<T>, order?: Order, limit?: number): Promise<Tables[T][]>
   /** Uma página de resultados com o total, para tabelas grandes (ex.: auditoria). */
@@ -23,6 +38,8 @@ export interface Db {
   activateContract(contractId: string, ownerId: string | null): Promise<string>
   clientServices(): Promise<ClientService[]>
   createUser(input: NewUserInput): Promise<NewUserResult>
+  createCompany(input: NewCompanyInput): Promise<NewCompanyResult>
+  updateCompany(input: Partial<Tables['companies']> & { id: string }): Promise<Tables['companies']>
   /** Gera os lembretes do dia do usuário logado (idempotente). Retorna quantos avisos novos surgiram. */
   refreshNotifications(): Promise<number>
   markAllNotificationsRead(): Promise<void>
@@ -106,6 +123,26 @@ const supabaseDb: Db = {
     }
     if (data?.error) throw new Error(data.error)
     return data as NewUserResult
+  },
+  async createCompany(input) {
+    const { data, error } = await supabase.functions.invoke('manage-companies', { body: { action: 'create', ...input } })
+    if (error) {
+      const ctx = (error as { context?: Response }).context
+      const body = ctx ? await ctx.json().catch(() => null) : null
+      throw new Error(body?.error ?? 'Não foi possível criar a empresa.')
+    }
+    if (data?.error) throw new Error(data.error)
+    return data as NewCompanyResult
+  },
+  async updateCompany(input) {
+    const { data, error } = await supabase.functions.invoke('manage-companies', { body: { action: 'update', ...input } })
+    if (error) {
+      const ctx = (error as { context?: Response }).context
+      const body = ctx ? await ctx.json().catch(() => null) : null
+      throw new Error(body?.error ?? 'Não foi possível atualizar a empresa.')
+    }
+    if (data?.error) throw new Error(data.error)
+    return data.company as Tables['companies']
   },
   async refreshNotifications() {
     const { data, error } = await supabase.rpc('generate_my_notifications')
