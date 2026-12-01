@@ -510,7 +510,7 @@ export function demoCompany(): Company | null {
 /** No demo, o cargo escolhido em "Ver como" vira o cargo do seu usuário. */
 export function setDemoRole(role: string) {
   const p = rows('profiles').find((x) => x.id === DEMO_USER_ID)
-  if (p) { p.role = role; p.is_super_admin = role === 'ceo'; persist() }
+  if (p) { p.role = role; p.is_super_admin = false; persist() }
 }
 export function demoPermissionsList() {
   return rows('modules').sort((a, b) => Number(a.sort) - Number(b.sort)).map((m) => {

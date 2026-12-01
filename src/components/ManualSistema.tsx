@@ -78,11 +78,6 @@ const CONFIG_CONNECTIONS = [
     ondeUsado: 'Preenche automaticamente a CONTRATADA e o Foro nos PDFs de Contratos, identifica os Extratos financeiros em PDF e exibe o nome da empresa no link público de aprovação.',
   },
   {
-    aba: 'Empresas (Super-admin)',
-    paraQueServe: 'Visível apenas ao super-administrador para cadastrar novas empresas isoladas (com usuário administrador inicial) ou suspender/reativar acessos.',
-    ondeUsado: 'Garante isolamento multi-empresa completo: cada empresa enxerga somente os próprios usuários, clientes, contratos, financeiro, auditoria e notificações.',
-  },
-  {
     aba: 'Auditoria',
     paraQueServe: 'Registra de forma imutável quem criou, editou ou excluiu registros no sistema e permite exportar para CSV.',
     ondeUsado: 'Usada pelo administrador para rastrear alterações em contratos firmados ("Corrigir contrato"), lançamentos financeiros, permissões, clientes e tarefas.',

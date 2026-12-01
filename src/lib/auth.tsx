@@ -86,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const applyDemo = useCallback((role: string) => {
     setDemoRole(role)
-    setProfile({ ...demoProfile(role), company_id: DEMO_COMPANY_ID, is_super_admin: role === 'ceo' })
+    setProfile({ ...demoProfile(role), company_id: DEMO_COMPANY_ID, is_super_admin: false })
     setCompany(demoCompany())
     demoDbSetRole(role)
     setPerms(demoPermissionsList() as Permission[])

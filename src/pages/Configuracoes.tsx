@@ -1,23 +1,23 @@
-import { ArrowDown, ArrowUp, Building2, Check, Copy, Download, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Building2, Download, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
-import { db, type NewCompanyResult } from '../data/db'
+import { db } from '../data/db'
 import { useOptions, usePeople, useRun, useTable } from '../data/hooks'
-import type { BillingType, Company, OptionRow, RolePermission, RoleRow, Service, ServiceOffer } from '../data/types'
+import type { BillingType, OptionRow, RolePermission, RoleRow, Service, ServiceOffer } from '../data/types'
 import { useAuth } from '../lib/auth'
 import { downloadCsv } from '../lib/csv'
 import { useFeedback } from '../ui/Feedback'
 import { Modal } from '../ui/Modal'
-import { Empty, Field, fdt, Loading, maskInteger, maskMoney, money, nn, num, parseMoney, PageHead, Select, Tabs, Tag } from '../ui/kit'
+import { Empty, Field, fdt, Loading, maskInteger, maskMoney, money, nn, num, parseMoney, PageHead, Select, Tabs } from '../ui/kit'
 import { Pagination } from '../ui/Pagination'
 import ManualSistema from '../components/ManualSistema'
 import { useQuery } from '@tanstack/react-query'
 import type { Table } from '../data/types'
 
-type Aba = 'permissoes' | 'servicos' | 'etapas' | 'checklists' | 'empresa' | 'empresas' | 'auditoria' | 'manual'
+type Aba = 'permissoes' | 'servicos' | 'etapas' | 'checklists' | 'empresa' | 'auditoria' | 'manual'
 
 export default function Configuracoes() {
-  const { can, isSuperAdmin } = useAuth()
+  const { can } = useAuth()
   const admin = can('configuracoes', 'write')
   const seeConfig = can('configuracoes')
   const [sp, setSp] = useSearchParams()
@@ -34,7 +34,6 @@ export default function Configuracoes() {
         { key: 'etapas', label: 'Etapas e status', hidden: !seeConfig },
         { key: 'checklists', label: 'Checklists', hidden: !seeConfig },
         { key: 'empresa', label: 'Dados da empresa', hidden: !seeConfig },
-        { key: 'empresas', label: 'Empresas', hidden: !isSuperAdmin },
         { key: 'auditoria', label: 'Auditoria', hidden: !admin },
         { key: 'manual', label: 'Manual do sistema', hidden: !seeConfig },
       ]} />
@@ -43,7 +42,6 @@ export default function Configuracoes() {
       {aba === 'etapas' && seeConfig && <Etapas />}
       {aba === 'checklists' && seeConfig && <Checklists />}
       {aba === 'empresa' && seeConfig && <DadosEmpresa />}
-      {aba === 'empresas' && isSuperAdmin && <Empresas />}
       {aba === 'auditoria' && admin && <Auditoria />}
       {aba === 'manual' && seeConfig && <ManualSistema />}
     </>
@@ -651,220 +649,5 @@ function DadosEmpresa() {
         </div>
       )}
     </form>
-  )
-}
-
-// ---------------------------------------------------------------- Empresas (Super-Admin)
-function Empresas() {
-  const { company: myCompany, reload } = useAuth()
-  const run = useRun()
-  const { confirm } = useFeedback()
-  const companies = useTable('companies', { order: { column: 'name' } })
-  const [creating, setCreating] = useState(false)
-  const [editing, setEditing] = useState<Company | null>(null)
-  const [createdResult, setCreatedResult] = useState<NewCompanyResult | null>(null)
-  const [copied, setCopied] = useState(false)
-
-  async function toggleActive(c: Company) {
-    if (c.id === myCompany?.id) return
-    const next = !c.active
-    const ok = await confirm(
-      next
-        ? `Reativar a empresa "${c.name}"? Os usuários dela voltarão a acessar o sistema.`
-        : `Suspender a empresa "${c.name}"? Todos os usuários dela perderão o acesso imediatamente até a reativação.`,
-      { danger: !next, confirmLabel: next ? 'Reativar' : 'Suspender' },
-    )
-    if (!ok) return
-    await run(() => db.updateCompany({ id: c.id, active: next }), next ? 'Empresa reativada' : 'Empresa suspensa')
-  }
-
-  function copyCreds() {
-    if (!createdResult) return
-    const text = `Empresa: ${createdResult.company.name}\nAcesso: ${window.location.origin}/login\nE-mail: ${createdResult.admin.email}\nSenha provisória: ${createdResult.admin.password}`
-    navigator.clipboard.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2500)
-  }
-
-  return (
-    <>
-      <div className="toolbar">
-        <span className="mu">Painel de super-administrador: cada empresa tem usuários, clientes, contratos e dados 100% isolados.</span>
-        <span className="spacer" />
-        <button className="btn primary" onClick={() => setCreating(true)}><Plus aria-hidden />Nova empresa</button>
-      </div>
-
-      {companies.isLoading ? <Loading /> : !(companies.data?.length) ? <Empty>Nenhuma empresa cadastrada</Empty> : (
-        <div className="table-wrap">
-          <table className="t">
-            <thead>
-              <tr><th>Empresa</th><th>CNPJ / CPF</th><th>Foro</th><th>Status</th><th></th></tr>
-            </thead>
-            <tbody>
-              {(companies.data ?? []).map((c) => (
-                <tr key={c.id}>
-                  <td>
-                    <b>{c.name}</b>
-                    {c.legal_name && <div className="mu" style={{ fontSize: 12 }}>{c.legal_name}</div>}
-                  </td>
-                  <td>{c.document || '—'}</td>
-                  <td>{c.default_forum_city}</td>
-                  <td><Tag color={c.active ? '#2e9e6a' : '#c0392b'}>{c.active ? 'Ativa' : 'Suspensa'}</Tag></td>
-                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    <button className="btn sm ghost" onClick={() => setEditing(c)}><Pencil aria-hidden />Editar</button>
-                    {c.id !== myCompany?.id && (
-                      <button className={`btn sm ${c.active ? 'danger' : ''}`} onClick={() => toggleActive(c)}>
-                        {c.active ? 'Suspender' : 'Reativar'}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {creating && (
-        <CompanyCreateModal
-          onClose={() => setCreating(false)}
-          onCreated={(res) => { setCreating(false); setCreatedResult(res) }}
-        />
-      )}
-      {editing && (
-        <CompanyEditModal
-          company={editing}
-          onClose={() => setEditing(null)}
-          onSaved={async () => { setEditing(null); if (editing.id === myCompany?.id) await reload() }}
-        />
-      )}
-      {createdResult && (
-        <Modal open onClose={() => setCreatedResult(null)} title="Empresa e administrador criados" size="sm"
-          footer={<>
-            <button className="btn" onClick={copyCreds}>{copied ? <Check aria-hidden /> : <Copy aria-hidden />}{copied ? 'Copiado' : 'Copiar acesso'}</button>
-            <button className="btn primary" onClick={() => setCreatedResult(null)}>Fechar</button>
-          </>}>
-          <div style={{ display: 'grid', gap: 10 }}>
-            <p className="mu" style={{ margin: 0 }}>
-              A empresa <b>{createdResult.company.name}</b> foi criada com cargos, etapas e checklist inicial isolados.
-              Envie os dados abaixo ao administrador inicial — esta senha provisória só é exibida agora:
-            </p>
-            <div className="panel" style={{ fontSize: 13, display: 'grid', gap: 4 }}>
-              <div><b>E-mail:</b> {createdResult.admin.email}</div>
-              <div><b>Senha provisória:</b> <code>{createdResult.admin.password}</code></div>
-            </div>
-          </div>
-        </Modal>
-      )}
-    </>
-  )
-}
-
-function CompanyCreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (r: NewCompanyResult) => void }) {
-  const run = useRun()
-  const [f, setF] = useState({
-    name: '', legal_name: '', document: '', representative_name: '', representative_cpf: '',
-    address: '', phone: '', email: '', default_forum_city: 'São Luís - MA',
-    admin_name: '', admin_email: '',
-  })
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault()
-    if (!f.name.trim() || !f.admin_name.trim() || !f.admin_email.trim()) return
-    const res = await run(() => db.createCompany({
-      name: f.name.trim(),
-      legal_name: nn(f.legal_name),
-      document: nn(f.document),
-      representative_name: nn(f.representative_name),
-      representative_cpf: nn(f.representative_cpf),
-      address: nn(f.address),
-      phone: nn(f.phone),
-      email: nn(f.email),
-      default_forum_city: f.default_forum_city.trim() || 'São Luís - MA',
-      admin_name: f.admin_name.trim(),
-      admin_email: f.admin_email.trim().toLowerCase(),
-    }), 'Empresa criada com sucesso')
-    if (res && typeof res === 'object') onCreated(res as NewCompanyResult)
-  }
-
-  return (
-    <Modal open onClose={onClose} title="Nova empresa" footer={<>
-      <button className="btn primary" type="submit" form="form-nova-empresa" disabled={!f.name.trim() || !f.admin_name.trim() || !f.admin_email.trim()}>Criar empresa</button>
-      <button className="btn" type="button" onClick={onClose}>Cancelar</button>
-    </>}>
-      <form id="form-nova-empresa" onSubmit={save} style={{ display: 'grid', gap: 14 }}>
-        <div className="form-grid">
-          <Field label="Nome da empresa *"><input required autoFocus value={f.name} onChange={set('name')} placeholder="Ex.: Agência Alfa" /></Field>
-          <Field label="Foro padrão"><input value={f.default_forum_city} onChange={set('default_forum_city')} placeholder="São Luís - MA" /></Field>
-          <Field label="Razão social"><input value={f.legal_name} onChange={set('legal_name')} /></Field>
-          <Field label="CNPJ / CPF"><input value={f.document} onChange={set('document')} /></Field>
-          <Field label="Representante legal"><input value={f.representative_name} onChange={set('representative_name')} /></Field>
-          <Field label="Telefone"><input value={f.phone} onChange={set('phone')} /></Field>
-          <Field label="E-mail da empresa"><input type="email" value={f.email} onChange={set('email')} /></Field>
-          <Field label="Endereço"><input value={f.address} onChange={set('address')} /></Field>
-        </div>
-        <div style={{ borderTop: '1px solid var(--ln)', paddingTop: 12 }}>
-          <b style={{ display: 'block', marginBottom: 8 }}>Administrador inicial da empresa</b>
-          <div className="form-grid">
-            <Field label="Nome do administrador *"><input required value={f.admin_name} onChange={set('admin_name')} placeholder="Ex.: João Silva" /></Field>
-            <Field label="E-mail de acesso *"><input required type="email" value={f.admin_email} onChange={set('admin_email')} placeholder="joao@empresa.com" /></Field>
-          </div>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-function CompanyEditModal({ company, onClose, onSaved }: { company: Company; onClose: () => void; onSaved: () => void }) {
-  const run = useRun()
-  const [f, setF] = useState({
-    name: company.name ?? '',
-    legal_name: company.legal_name ?? '',
-    document: company.document ?? '',
-    representative_name: company.representative_name ?? '',
-    representative_cpf: company.representative_cpf ?? '',
-    address: company.address ?? '',
-    phone: company.phone ?? '',
-    email: company.email ?? '',
-    default_forum_city: company.default_forum_city ?? 'São Luís - MA',
-  })
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault()
-    if (!f.name.trim()) return
-    const ok = await run(() => db.updateCompany({
-      id: company.id,
-      name: f.name.trim(),
-      legal_name: nn(f.legal_name),
-      document: nn(f.document),
-      representative_name: nn(f.representative_name),
-      representative_cpf: nn(f.representative_cpf),
-      address: nn(f.address),
-      phone: nn(f.phone),
-      email: nn(f.email),
-      default_forum_city: f.default_forum_city.trim() || 'São Luís - MA',
-    }), 'Empresa atualizada')
-    if (ok) onSaved()
-  }
-
-  return (
-    <Modal open onClose={onClose} title={`Editar · ${company.name}`} footer={<>
-      <button className="btn primary" type="submit" form="form-edita-empresa" disabled={!f.name.trim()}>Salvar</button>
-      <button className="btn" type="button" onClick={onClose}>Cancelar</button>
-    </>}>
-      <form id="form-edita-empresa" onSubmit={save} className="form-grid">
-        <Field label="Nome fantasia *"><input required value={f.name} onChange={set('name')} /></Field>
-        <Field label="Razão social"><input value={f.legal_name} onChange={set('legal_name')} /></Field>
-        <Field label="CNPJ / CPF"><input value={f.document} onChange={set('document')} /></Field>
-        <Field label="Foro padrão"><input value={f.default_forum_city} onChange={set('default_forum_city')} /></Field>
-        <Field label="Representante legal"><input value={f.representative_name} onChange={set('representative_name')} /></Field>
-        <Field label="CPF do representante"><input value={f.representative_cpf} onChange={set('representative_cpf')} /></Field>
-        <Field label="Telefone"><input value={f.phone} onChange={set('phone')} /></Field>
-        <Field label="E-mail"><input type="email" value={f.email} onChange={set('email')} /></Field>
-        <Field label="Endereço" full><input value={f.address} onChange={set('address')} /></Field>
-      </form>
-    </Modal>
   )
 }

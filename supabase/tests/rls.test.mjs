@@ -664,9 +664,15 @@ await as(U.ceo, async () => {
     ok(await count(`select count(*) n from clients where id = '${cliB}'`) === 0, 'Multi-empresa: Empresa A não vê clientes da Empresa B')
     ok(await count(`select count(*) n from notifications where body like '%Reunião Geral Beta%' or title like '%Reunião Geral Beta%'`) === 0,
       'Multi-empresa: evento geral da Empresa B não notifica Empresa A')
-    ok(await count(`select count(*) n from companies`) === 2, 'Multi-empresa: super-admin enxerga as 2 empresas cadastradas')
+    ok(await count(`select count(*) n from companies`) === 1, 'Multi-empresa: gestor da Empresa A vê apenas a própria empresa (sem super-admin)')
     ok(await tenta(`insert into contract_items (contract_id, service_id, negotiated_price, billing_type) values ($1,$2,100,'avulso')`, [ativo, svcA]) === null,
       'Multi-empresa: sanity serviço A continua válido na Empresa A')
+  })
+
+  // Super-admin (atribuído manualmente no banco para uso futuro) enxerga todas as empresas
+  await q(`update profiles set is_super_admin = true where id = $1`, [U.ceo])
+  await as(U.ceo, async () => {
+    ok(await count(`select count(*) n from companies`) === 2, 'Multi-empresa: super-admin manual enxerga as 2 empresas cadastradas')
   })
 
   // Link de aprovação continua 100% público para anon e usa company_name + opções da Empresa B
@@ -686,9 +692,8 @@ await as(U.ceo, async () => {
   })
 
   // Desativar Empresa B bloqueia imediatamente usuários da Empresa B no RLS
-  await as(U.ceo, async () => {
-    await q(`update companies set active = false where id = $1`, [empB])
-  })
+  await q(`update companies set active = false where id = $1`, [empB])
+  await q(`update profiles set is_super_admin = false where id = $1`, [U.ceo])
   await as(uBAdmin, async () => {
     ok(await count(`select count(*) n from clients`) === 0, 'Multi-empresa: empresa desativada bloqueia leitura de dados pelos seus usuários')
   })

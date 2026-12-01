@@ -11,7 +11,7 @@ export const DEMO_COMPANY_ID = '00000000-0000-0000-0000-000000000001'
 export const DEMO_USER_ID = 'demo-voce'
 
 export const demoProfile = (role: string): Profile => ({
-  id: DEMO_USER_ID, name: 'Você (demonstração)', role, link: 'Efetivo', active: true, company_id: DEMO_COMPANY_ID, is_super_admin: role === 'ceo',
+  id: DEMO_USER_ID, name: 'Você (demonstração)', role, link: 'Efetivo', active: true, company_id: DEMO_COMPANY_ID, is_super_admin: false,
 })
 
 const MODULES = [
@@ -101,7 +101,7 @@ export function demoSeed(): Store {
   ]
 
   const profiles: Tables['profiles'][] = [
-    { id: DEMO_USER_ID, company_id: DEMO_COMPANY_ID, name: 'Você (demonstração)', role: 'ceo', link: 'Efetivo', active: true, weekly_capacity_hours: 40, is_super_admin: true },
+    { id: DEMO_USER_ID, company_id: DEMO_COMPANY_ID, name: 'Você (demonstração)', role: 'ceo', link: 'Efetivo', active: true, weekly_capacity_hours: 40, is_super_admin: false },
     // sem cargo: o sistema começa só com o administrador; os cargos são criados em Permissões
     { id: 'demo-ana', company_id: DEMO_COMPANY_ID, name: 'Ana Exemplo', role: null, link: 'Efetivo', active: true, weekly_capacity_hours: 40 },
     { id: 'demo-bruno', company_id: DEMO_COMPANY_ID, name: 'Bruno Exemplo', role: null, link: 'Efetivo', active: true, weekly_capacity_hours: 40 },
