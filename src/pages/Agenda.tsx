@@ -198,12 +198,35 @@ export default function Agenda() {
       )}
       {content && <ContentForm key={content.id} content={content} onClose={() => setContent(null)} />}
       {task && <TaskForm key={task.id} task={task} onClose={() => setTask(null)} onOpen={setTask} />}
-      {event && <EventForm event={'id' in event ? event : null} date={event.date} defaultClient={client} onClose={() => setEvent(null)} />}
+      {event && <EventForm event={'id' in event ? event : null} date={event.date} defaultClient={client} allEvents={events.data ?? []} onClose={() => setEvent(null)} />}
     </>
   )
 }
 
-export function EventForm({ event, date, defaultClient, onClose }: { event: EventRow | null; date: string; defaultClient: string; onClose: () => void }) {
+function newUuid() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6] & 0x0f) | 0x40
+  b[8] = (b[8] & 0x3f) | 0x80
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
+function shiftEventDate(isoDate: string, freq: 'daily' | 'weekly' | 'monthly', step: number) {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  if (freq === 'monthly') {
+    const t = new Date(y, m - 1 + step, 1)
+    const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate()
+    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
+  }
+  const dt = new Date(y, m - 1, d, 12)
+  dt.setDate(dt.getDate() + (freq === 'weekly' ? step * 7 : step))
+  return dt.toLocaleDateString('sv-SE')
+}
+
+const FREQ_LABEL: Record<string, string> = { daily: 'Diário', weekly: 'Semanal', monthly: 'Mensal' }
+
+export function EventForm({ event, date, defaultClient, allEvents = [], onClose }: { event: EventRow | null; date: string; defaultClient: string; allEvents?: EventRow[]; onClose: () => void }) {
   const { can, profile } = useAuth()
   const run = useRun()
   const { confirm } = useFeedback()
@@ -215,22 +238,48 @@ export function EventForm({ event, date, defaultClient, onClose }: { event: Even
   const [editing, setEditing] = useState(!event)
   const initial = () => ({
     title: event?.title ?? '', date: event?.date ?? date, time: event?.time?.slice(0, 5) ?? '', profile_id: event?.profile_id ?? '',
-    client_id: event?.client_id ?? defaultClient, notes: event?.notes ?? '',
+    client_id: event?.client_id ?? defaultClient, notes: event?.notes ?? '', recurrence: event?.recurrence?.freq ?? '',
   })
   const [f, setF] = useState(initial)
+  const [times, setTimes] = useState('12')
   const cancelEdit = () => { setF(initial()); setEditing(false) }
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
-  const valid = f.title.trim() && f.date
+  const n = Math.min(52, Math.max(2, Math.trunc(Number(times)) || 0))
+  const valid = f.title.trim() && f.date && (!!event || !f.recurrence || Number(times) >= 2)
+  const nextInSeries = event?.series_id ? allEvents.filter((e) => e.series_id === event.series_id && e.date >= event.date) : []
 
   async function save() {
     if (!valid) return
-    const p = { title: f.title.trim(), date: f.date, time: f.time || null, profile_id: f.profile_id || null, client_id: f.client_id || null, notes: nn(f.notes) }
-    const ok = await run(async () => { if (event) await db.update('events', { id: event.id }, p); else await db.insert('events', p) }, 'Compromisso salvo')
+    const base = {
+      title: f.title.trim(), date: f.date, time: f.time || null,
+      profile_id: f.profile_id || null, client_id: f.client_id || null, notes: nn(f.notes),
+    }
+    const ok = await run(async () => {
+      if (event) return db.update('events', { id: event.id }, base)
+      if (!f.recurrence) return db.insert('events', base)
+      const freq = f.recurrence as 'daily' | 'weekly' | 'monthly'
+      const series_id = newUuid()
+      const rootId = newUuid()
+      const rows: Partial<EventRow>[] = Array.from({ length: n }, (_, i) => ({
+        ...base,
+        ...(i === 0 ? { id: rootId } : { recurrence_source_id: rootId }),
+        date: i === 0 ? f.date : shiftEventDate(f.date, freq, i),
+        series_id,
+        recurrence: { freq },
+      }))
+      return db.insertMany('events', rows)
+    }, event ? 'Compromisso salvo' : f.recurrence ? `${n} compromissos recorrentes salvos` : 'Compromisso salvo')
     if (ok) onClose()
   }
-  async function remove() {
-    if (!event || !(await confirm('Excluir este compromisso?', { danger: true, confirmLabel: 'Excluir' }))) return
-    if (await run(() => db.remove('events', { id: event.id }), 'Compromisso excluído')) onClose()
+  async function remove(scope: 'um' | 'proximos' = 'um') {
+    if (!event) return
+    const msg = scope === 'um' ? 'Excluir este compromisso?' : `Excluir este e os próximos ${nextInSeries.length - 1} compromisso(s) da série?`
+    if (!(await confirm(msg, { danger: true, confirmLabel: 'Excluir' }))) return
+    const ok = await run(async () => {
+      if (scope === 'um') return db.remove('events', { id: event.id })
+      for (const e of nextInSeries) await db.remove('events', { id: e.id })
+    }, scope === 'um' ? 'Compromisso excluído' : 'Série de compromissos excluída')
+    if (ok) onClose()
   }
 
   return (
@@ -241,7 +290,10 @@ export function EventForm({ event, date, defaultClient, onClose }: { event: Even
         {event && editing
           ? <button className="btn" onClick={cancelEdit}>Cancelar edição</button>
           : <button className="btn" onClick={onClose}>{event ? 'Fechar' : 'Cancelar'}</button>}
-        {event && editing && canEdit && <button className="btn danger push" onClick={remove}>Excluir</button>}
+        {event && editing && canEdit && <>
+          <button className="btn danger push" onClick={() => remove('um')}>Excluir</button>
+          {nextInSeries.length > 1 && <button className="btn danger" onClick={() => remove('proximos')}>Excluir este e os próximos</button>}
+        </>}
       </>}>
       <fieldset disabled={!canEdit || !editing} className={editing ? undefined : 'readonly'} style={{ border: 0, padding: 0, margin: 0 }}>
         <div className="form-grid">
@@ -250,9 +302,32 @@ export function EventForm({ event, date, defaultClient, onClose }: { event: Even
           <Field label="Horário"><input type="time" value={f.time} onChange={set('time')} /></Field>
           <Field label="Participante"><Select value={f.profile_id} onChange={set('profile_id')} placeholder="Toda a agência" options={people.active.map((p) => ({ value: p.id, label: p.name }))} /></Field>
           {can('clientes') && <Field label="Cliente"><Select value={f.client_id} onChange={set('client_id')} placeholder="Sem cliente (interno)" options={(clients.data ?? []).map((c) => ({ value: c.id, label: c.name }))} /></Field>}
+          {!event && (
+            <>
+              <Field label="Repetir" hint="Cria automaticamente as próximas ocorrências na agenda">
+                <Select value={f.recurrence} onChange={(e) => {
+                  const v = e.target.value
+                  setF({ ...f, recurrence: v })
+                  if (v === 'daily') setTimes('14')
+                  else if (v === 'weekly' || v === 'monthly') setTimes('12')
+                }} placeholder="Não repete"
+                  options={[{ value: 'daily', label: 'Diariamente' }, { value: 'weekly', label: 'Semanalmente' }, { value: 'monthly', label: 'Mensalmente' }]} />
+              </Field>
+              {f.recurrence && (
+                <Field label="Repetições" hint="Quantidade de ocorrências (2 a 52)">
+                  <input type="number" min={2} max={52} value={times} onChange={(e) => setTimes(e.target.value)} />
+                </Field>
+              )}
+            </>
+          )}
           <Field label="Observações" full><textarea value={f.notes} onChange={set('notes')} placeholder="Pauta, local, link da reunião…" /></Field>
         </div>
       </fieldset>
+      {event?.recurrence?.freq && (
+        <p className="money-note" style={{ marginTop: 12 }}>
+          Compromisso recorrente ({FREQ_LABEL[event.recurrence.freq] ?? event.recurrence.freq}). Alterações aqui valem apenas para esta data.
+        </p>
+      )}
       {event && <p className="hist">Criado em {fdFull(event.created_at)}</p>}
     </Modal>
   )

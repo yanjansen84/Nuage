@@ -177,6 +177,8 @@ function defaults(t: Table, r: AnyRow): AnyRow {
   if (t === 'comments' && !out.author_id) out.author_id = me()
   if (t === 'comments' && out.resolved === undefined) out.resolved = false
   if (t === 'tasks') { out.priority ??= 'media'; out.parent_id ??= null; out.done_at ??= null; out.recurrence_source_id ??= null }
+  if (t === 'contents') { out.posted_at ??= null; out.recurrence ??= null; out.recurrence_source_id ??= null }
+  if (t === 'events') { out.recurrence ??= null; out.series_id ??= null; out.recurrence_source_id ??= null }
   if (t === 'projects') out.priority ??= 'media'
   if (t === 'bills') { out.status ??= 'aberto'; out.paid_at ??= null }
   if (t === 'contracts') {
@@ -219,6 +221,25 @@ function generateNextRecurringTask(t: AnyRow) {
     rows('task_checklist').push({ id: uuid(), task_id: nextId, title: chk.title, done: false, sort: chk.sort })
 }
 
+function generateNextRecurringContent(c: AnyRow) {
+  const rec = c.recurrence as { freq?: string } | null
+  if (!c.posted_at || !rec?.freq) return
+  if (rows('contents').some((x) => x.recurrence_source_id === c.id)) return
+  const cid = String(c.company_id ?? myCompanyId())
+  const openStatus = rows('options').filter((o) => o.company_id === cid && o.set_key === 'content_status' && !o.is_final && o.active)
+    .sort((a, b) => Number(a.sort) - Number(b.sort))[0]?.id ?? null
+  const nextContent = defaults('contents', {
+    company_id: cid, client_id: c.client_id, project_id: c.project_id, format_id: c.format_id, status_id: openStatus,
+    title: c.title, channel: c.channel, objective: c.objective, briefing: c.briefing, caption: c.caption, links: c.links,
+    owner_id: c.owner_id, reviewer_id: c.reviewer_id,
+    due_date: c.due_date ? shiftDate(String(c.due_date), rec.freq) : null,
+    publish_date: shiftDate(String(c.publish_date ?? today()), rec.freq),
+    publish_time: c.publish_time, recurrence: c.recurrence, recurrence_source_id: c.id,
+  })
+  rows('contents').push(nextContent)
+  logContent(nextContent, undefined)
+}
+
 function syncTaskDone(r: AnyRow, wasDone?: boolean) {
   if (!('status_id' in r)) return
   const fin = rows('options').find((o) => o.id === r.status_id)?.is_final
@@ -226,11 +247,12 @@ function syncTaskDone(r: AnyRow, wasDone?: boolean) {
   if (!fin) r.done_at = null
   if (!wasDone && r.done_at) generateNextRecurringTask(r)
 }
-function syncContent(r: AnyRow) {
+function syncContent(r: AnyRow, wasPosted?: boolean) {
   if (!('status_id' in r)) return
   const fin = rows('options').find((o) => o.id === r.status_id)?.is_final
   if (fin && !r.posted_at) r.posted_at = new Date().toISOString()
   if (!fin) r.posted_at = null
+  if (!wasPosted && r.posted_at) generateNextRecurringContent(r)
 }
 let histId = 0
 function logContent(r: AnyRow, fromStatus: unknown) {
@@ -302,7 +324,7 @@ export const demoDb: Db = {
       const before = clone(r)
       Object.assign(r, patch)
       if (table === 'tasks') syncTaskDone(r, Boolean(before.done_at))
-      if (table === 'contents' && 'status_id' in (patch as AnyRow)) { syncContent(r); if (before.status_id !== r.status_id) logContent(r, before.status_id) }
+      if (table === 'contents' && 'status_id' in (patch as AnyRow)) { syncContent(r, Boolean(before.posted_at)); if (before.status_id !== r.status_id) logContent(r, before.status_id) }
       audit(table, 'update', before, r)
     }
     persist()

@@ -89,16 +89,42 @@ export default function AprovacaoPublica() {
               </div>
             )}
 
-            {links.length > 0 && (
-              <div>
-                <small className="mu" style={{ display: 'block', marginBottom: 6 }}>Arquivos e visualização</small>
-                <div className="link-list">
+            {links.length > 0 ? (
+              <div className="panel" style={{ background: 'color-mix(in srgb, var(--acs) 42%, var(--sf))', borderColor: 'color-mix(in srgb, var(--ac) 35%, var(--ln))', display: 'grid', gap: 10 }}>
+                <div>
+                  <b style={{ display: 'block', marginBottom: 2 }}>Visualizar post / material para aprovação</b>
+                  <small className="mu">Abra o link abaixo para conferir a imagem, vídeo ou layout (Canva, Google Drive, etc.) antes de aprovar.</small>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {links.map((l) => {
+                    const label = /canva\.com/i.test(l) ? 'Visualizar no Canva'
+                      : /drive\.google\.com|docs\.google\.com/i.test(l) ? 'Visualizar no Google Drive'
+                      : /youtube\.com|youtu\.be|vimeo\.com/i.test(l) ? 'Assistir vídeo'
+                      : /dropbox\.com/i.test(l) ? 'Visualizar no Dropbox'
+                      : /figma\.com/i.test(l) ? 'Visualizar no Figma'
+                      : 'Visualizar post / material'
+                    return (
+                      <a key={l} className="btn primary" href={l} target="_blank" rel="noopener noreferrer">
+                        <ExternalLink aria-hidden />{label}
+                      </a>
+                    )
+                  })}
+                </div>
+                {links.filter((l) => /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(l)).map((imgUrl) => (
+                  <img key={imgUrl} src={imgUrl} alt={`Prévia de ${info.title}`} referrerPolicy="no-referrer"
+                    style={{ maxWidth: '100%', maxHeight: 420, borderRadius: 10, objectFit: 'contain', border: '1px solid var(--ln)' }} />
+                ))}
+                <div className="link-list" style={{ marginTop: 0 }}>
                   {links.map((l) => (
                     <a key={l} href={l} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink aria-hidden />{l.replace(/^https?:\/\//, '').slice(0, 64)}
+                      <ExternalLink aria-hidden />{l.replace(/^https?:\/\//, '').slice(0, 72)}
                     </a>
                   ))}
                 </div>
+              </div>
+            ) : (
+              <div className="box" style={{ margin: 0 }}>
+                <small className="mu">Nenhum link externo de visualização foi anexado a este post.</small>
               </div>
             )}
 

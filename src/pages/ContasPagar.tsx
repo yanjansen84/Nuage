@@ -40,10 +40,12 @@ function newUuid() {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
-export function ContasPagar({ ym, recebidoMes, editing, setEditing, onGoMonth }: {
+export function ContasPagar({ ym, recebidoMes, saldoGeral, editing, setEditing, onGoMonth }: {
   ym: string
   /** Recebimentos pagos no mês (aba Mês a mês), para o saldo. */
   recebidoMes: number
+  /** Saldo acumulado considerando todos os recebimentos e pagamentos quitados. */
+  saldoGeral?: number
   editing: Bill | 'new' | null
   setEditing: (b: Bill | 'new' | null) => void
   onGoMonth?: (ym: string) => void
@@ -56,17 +58,18 @@ export function ContasPagar({ ym, recebidoMes, editing, setEditing, onGoMonth }:
   const [cat, setCat] = useState('')
 
   const B = bills.data ?? []
+  const nAmt = (x: { amount: number | string }) => Number(x.amount) || 0
   const inMonth = B.filter((b) => monthOf(b.due_date) === ym && b.status !== 'cancelado')
-  const aPagar = inMonth.filter((b) => b.status === 'aberto').reduce((a, b) => a + b.amount, 0)
-  const pagoMes = B.filter((b) => b.status === 'pago' && b.paid_at && monthOf(b.paid_at) === ym).reduce((a, b) => a + b.amount, 0)
+  const aPagar = inMonth.filter((b) => b.status === 'aberto').reduce((a, b) => a + nAmt(b), 0)
+  const pagoMes = inMonth.filter((b) => b.status === 'pago').reduce((a, b) => a + nAmt(b), 0)
   const late = B.filter((b) => billState(b) === 'atrasado')
-  const lateSum = late.reduce((a, b) => a + b.amount, 0)
+  const lateSum = late.reduce((a, b) => a + nAmt(b), 0)
   const saldo = recebidoMes - pagoMes
 
   const L = B.filter((b) => monthOf(b.due_date) === ym)
     .filter((b) => state === 'todas' ? true : state === 'abertas' ? b.status === 'aberto' : b.status === 'pago')
     .filter((b) => !cat || b.category_id === cat)
-  const total = L.filter((b) => b.status !== 'cancelado').reduce((a, b) => a + b.amount, 0)
+  const total = L.filter((b) => b.status !== 'cancelado').reduce((a, b) => a + nAmt(b), 0)
   const lateOther = late.filter((b) => monthOf(b.due_date) !== ym)
   const nextFuture = B.find((b) => monthOf(b.due_date) > ym && b.status !== 'cancelado')
   const fmtYm = (m: string) => new Date(m + '-15').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
@@ -85,11 +88,12 @@ export function ContasPagar({ ym, recebidoMes, editing, setEditing, onGoMonth }:
     <>
       <div className="kpis">
         <Kpi value={money(aPagar)} label="a pagar no mês" hint="Contas em aberto com vencimento neste mês" />
-        <Kpi value={money(pagoMes)} label="pago no mês" hint="Contas marcadas como pagas neste mês" />
+        <Kpi value={money(pagoMes)} label="pago no mês" hint="Contas deste mês marcadas como pagas" />
         <Kpi value={money(lateSum)} label={`em atraso (${late.length})`} hint="Contas em aberto com vencimento passado, de qualquer mês" />
-        <Kpi value={money(saldo)} label="saldo do mês" hint="Recebido no mês (aba Mês a mês) menos o pago no mês" />
+        <Kpi value={money(saldo)} label="saldo do mês" hint={`Recebido (${money(recebidoMes)}) menos o pago (${money(pagoMes)}) neste mês`} />
+        {saldoGeral !== undefined && <Kpi value={money(saldoGeral)} label="saldo geral" hint="Total recebido menos total pago em todo o histórico" />}
       </div>
-      <p className="money-note">O saldo considera só o que já entrou e saiu de fato neste mês</p>
+      <p className="money-note">Ao dar baixa em qualquer recebimento ou conta, os cards do mês e o saldo geral atualizam imediatamente.</p>
 
       <div className="toolbar">
         <Seg value={state} onChange={setState} items={[['todas', 'Todas'], ['abertas', 'A pagar'], ['pagas', 'Pagas']]} />

@@ -27,6 +27,7 @@ export default function Financeiro() {
   const run = useRun()
   const { confirm, toast } = useFeedback()
   const payments = useTable('payments', { order: { column: 'due_date' } })
+  const bills = useTable('bills', { order: { column: 'due_date' } })
   const contracts = useTable('contracts')
   const items = useTable('contract_items')
   const clients = useTable('clients')
@@ -43,7 +44,9 @@ export default function Financeiro() {
   const [billEditing, setBillEditing] = useState<Bill | 'new' | null>(null)
 
   const P = payments.data ?? []
+  const B = bills.data ?? []
   const K = contracts.data ?? []
+  const nAmt = (x: { amount: number | string }) => Number(x.amount) || 0
   const its = (id: string) => (items.data ?? []).filter((i) => i.contract_id === id)
   const clientOf = (contractId: string) => {
     const k = K.find((x) => x.id === contractId)
@@ -52,10 +55,16 @@ export default function Financeiro() {
   const active = K.filter((k) => k.status === 'ativo')
   const contratado = active.reduce((a, k) => a + contractMonthly(its(k.id)), 0)
   const inMonth = P.filter((p) => monthOf(p.due_date) === ym && p.status !== 'cancelado')
-  const recebido = P.filter((p) => p.status === 'pago' && p.paid_at && monthOf(p.paid_at) === ym).reduce((a, p) => a + p.amount, 0)
-  const previsto = inMonth.reduce((a, p) => a + p.amount, 0)
+  const recebido = inMonth.filter((p) => p.status === 'pago').reduce((a, p) => a + nAmt(p), 0)
+  const aReceber = inMonth.filter((p) => p.status !== 'pago').reduce((a, p) => a + nAmt(p), 0)
+  const previsto = inMonth.reduce((a, p) => a + nAmt(p), 0)
   const late = P.filter((p) => payState(p) === 'atrasado')
-  const lateSum = late.reduce((a, p) => a + p.amount, 0)
+  const lateSum = late.reduce((a, p) => a + nAmt(p), 0)
+  const billsInMonth = B.filter((b) => monthOf(b.due_date) === ym && b.status !== 'cancelado')
+  const pagoMes = billsInMonth.filter((b) => b.status === 'pago').reduce((a, b) => a + nAmt(b), 0)
+  const saldoMes = recebido - pagoMes
+  const saldoGeral = P.filter((p) => p.status === 'pago').reduce((a, p) => a + nAmt(p), 0)
+    - B.filter((b) => b.status === 'pago').reduce((a, b) => a + nAmt(b), 0)
   const soon = addDays(today(), 45)
   const ending = active.filter((k) => { const e = minEnd(k); return e && e <= soon })
 
@@ -129,16 +138,17 @@ export default function Financeiro() {
       </div>
 
       {tab === 'pagar' ? (
-        <ContasPagar ym={ym} recebidoMes={recebido} editing={billEditing} setEditing={setBillEditing} onGoMonth={setYm} />
+        <ContasPagar ym={ym} recebidoMes={recebido} saldoGeral={saldoGeral} editing={billEditing} setEditing={setBillEditing} onGoMonth={setYm} />
       ) : (<>
 
       <div className="kpis">
         <Kpi value={money(contratado)} label="faturamento contratado" hint="Soma mensal dos contratos vigentes (recorrentes)" />
-        <Kpi value={money(recebido)} label="recebido no mês" hint="Pagamentos marcados como pagos neste mês" />
-        <Kpi value={money(previsto)} label="previsto no mês" hint="Vencimentos cadastrados para este mês" />
+        <Kpi value={money(recebido)} label="recebido no mês" hint="Vencimentos deste mês já marcados como pagos" />
+        <Kpi value={money(aReceber)} label="a receber no mês" hint={`Total previsto no mês: ${money(previsto)}`} />
         <Kpi value={money(lateSum)} label={`em atraso (${late.length})`} hint="Vencimentos passados sem pagamento" />
+        <Kpi value={money(saldoMes)} label="saldo do mês" hint={`Recebido (${money(recebido)}) menos contas pagas (${money(pagoMes)}) · saldo geral: ${money(saldoGeral)}`} />
       </div>
-      <p className="money-note">Os três indicadores medem coisas diferentes e não devem ser somados</p>
+      <p className="money-note">Os cards de recebido, a receber e saldo do mês acompanham os lançamentos de {monthName}; o saldo geral soma todo o caixa quitado.</p>
 
       <h2>Vencimentos de {monthName}</h2>
       {payments.isLoading ? <Loading /> : payments.isError ? (

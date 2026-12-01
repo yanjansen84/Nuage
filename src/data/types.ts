@@ -119,12 +119,15 @@ export interface Comment extends Row {
 }
 export interface EventRow extends Row {
   title: string; date: string; time: string | null; profile_id: string | null; client_id: string | null
-  notes: string | null; created_by: string | null; created_at: string
+  notes: string | null; recurrence?: { freq: 'daily' | 'weekly' | 'monthly' } | null
+  series_id?: string | null; recurrence_source_id?: string | null
+  created_by: string | null; created_at: string
 }
 export interface Content extends Row {
   title: string; client_id: string | null; project_id: string | null; format_id: string | null; status_id: string | null
   channel: string | null; objective: string | null; briefing: string | null; caption: string | null; links: string | null
   owner_id: string | null; reviewer_id: string | null; due_date: string | null; publish_date: string | null; publish_time: string | null
+  recurrence?: { freq: 'daily' | 'weekly' | 'monthly' } | null; recurrence_source_id?: string | null
   posted_at: string | null; posted_url: string | null; created_by: string | null; created_at: string
 }
 export interface ContentHistory { id: number; content_id: string; at: string; actor: string | null; from_label: string | null; to_label: string | null }

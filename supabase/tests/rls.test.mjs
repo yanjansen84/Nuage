@@ -698,3 +698,41 @@ await as(U.ceo, async () => {
     ok(await count(`select count(*) n from clients`) === 0, 'Multi-empresa: empresa desativada bloqueia leitura de dados pelos seus usuários')
   })
 }
+
+// ---------- Recorrência em compromissos e conteúdos ----------
+{
+  await as(U.ceo, async () => {
+    const cli = (await q(`select id from clients limit 1`)).rows[0]?.id ?? null
+    const stInit = (await q(`select id from options where company_id='00000000-0000-0000-0000-000000000001' and set_key='content_status' and not is_final order by sort limit 1`)).rows[0].id
+    const stFinal = (await q(`select id from options where company_id='00000000-0000-0000-0000-000000000001' and set_key='content_status' and is_final limit 1`)).rows[0].id
+
+    const ct = (await q(
+      `insert into contents (client_id, title, status_id, publish_date, recurrence) values ($1, 'Post semanal fixo', $2, '2026-12-01', '{"freq":"weekly"}') returning id`,
+      [cli, stInit],
+    )).rows[0].id
+    await q(`update contents set status_id = $1 where id = $2`, [stFinal, ct])
+    const nextCt = (await q(`select id, publish_date::text d, recurrence->>'freq' f, posted_at from contents where recurrence_source_id = $1`, [ct])).rows
+    ok(nextCt.length === 1 && nextCt[0].d === '2026-12-08' && nextCt[0].f === 'weekly' && !nextCt[0].posted_at,
+      'Recorrência conteúdo: marcar como postado cria próxima ocorrência semanal aberta')
+    await q(`update contents set status_id = $1 where id = $2`, [stInit, ct])
+    await q(`update contents set status_id = $1 where id = $2`, [stFinal, ct])
+    ok(Number((await q(`select count(*) n from contents where recurrence_source_id = $1`, [ct])).rows[0].n) === 1,
+      'Recorrência conteúdo: não duplica ao desmarcar e publicar novamente')
+
+    // Compromisso recorrente em série notifica apenas o primeiro
+    let nBefore = 0
+    await as(U.des, async () => { nBefore = await count(`select count(*) n from notifications where kind='event'`) })
+    const sid = '00000000-0000-0000-0000-000000000e01'
+    const ev1 = (await q(
+      `insert into events (title, date, series_id, recurrence, recurrence_source_id, profile_id) values ('Alinhamento semanal', '2026-12-01', $1, '{"freq":"weekly"}', null, $2) returning id`,
+      [sid, U.des],
+    )).rows[0].id
+    await q(
+      `insert into events (title, date, series_id, recurrence, recurrence_source_id, profile_id) values ('Alinhamento semanal', '2026-12-08', $1, '{"freq":"weekly"}', $2, $3)`,
+      [sid, ev1, U.des],
+    )
+    let nAfter = 0
+    await as(U.des, async () => { nAfter = await count(`select count(*) n from notifications where kind='event'`) })
+    ok(nAfter - nBefore === 1, 'Recorrência agenda: série notifica apenas o primeiro compromisso criado')
+  })
+}

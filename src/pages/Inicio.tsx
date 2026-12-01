@@ -36,6 +36,7 @@ export default function Inicio() {
   const leads = useTable('leads', { enabled: can('crm') })
   const stages = useOptions('lead_stage')
   const payments = useTable('payments', { enabled: fin })
+  const bills = useTable('bills', { enabled: fin })
   const contracts = useTable('contracts', { enabled: fin && can('contratos') })
   const items = useTable('contract_items', { enabled: fin && can('contratos') })
   const people = usePeople()
@@ -63,11 +64,15 @@ export default function Inicio() {
   const lateLeads = openLeads.filter((l) => l.follow_up && l.follow_up < td)
   const ym = td.slice(0, 7)
   const P = payments.data ?? []
+  const B = bills.data ?? []
+  const nAmt = (x: { amount: number | string }) => Number(x.amount) || 0
   const lateP = P.filter((p) => payState(p) === 'atrasado')
   const contratado = (contracts.data ?? []).filter((k) => k.status === 'ativo')
     .reduce((a, k) => a + contractMonthly((items.data ?? []).filter((i) => i.contract_id === k.id)), 0)
-  const recebido = P.filter((p) => p.status === 'pago' && p.paid_at?.startsWith(ym)).reduce((a, p) => a + p.amount, 0)
-  const previsto = P.filter((p) => p.due_date.startsWith(ym) && p.status !== 'cancelado').reduce((a, p) => a + p.amount, 0)
+  const recebido = P.filter((p) => p.due_date.startsWith(ym) && p.status === 'pago').reduce((a, p) => a + nAmt(p), 0)
+  const aReceber = P.filter((p) => p.due_date.startsWith(ym) && p.status !== 'cancelado' && p.status !== 'pago').reduce((a, p) => a + nAmt(p), 0)
+  const pagoMes = B.filter((b) => b.due_date.startsWith(ym) && b.status === 'pago').reduce((a, b) => a + nAmt(b), 0)
+  const saldoMes = recebido - pagoMes
 
   const hr = new Date().getHours()
   const greet = hr < 12 ? 'Bom dia' : hr < 18 ? 'Boa tarde' : 'Boa noite'
@@ -133,7 +138,8 @@ export default function Inicio() {
           <div className="kpis neutral">
             {can('contratos') && <Kpi value={money(contratado)} label="contratado por mês" onClick={go('/financeiro')} />}
             <Kpi value={money(recebido)} label="recebido no mês" onClick={go('/financeiro')} />
-            <Kpi value={money(previsto)} label="previsto no mês" onClick={go('/financeiro')} />
+            <Kpi value={money(aReceber)} label="a receber no mês" onClick={go('/financeiro')} />
+            <Kpi value={money(saldoMes)} label="saldo do mês" onClick={go('/financeiro?aba=pagar')} />
             <Kpi value={lateP.length} label="pagamentos atrasados" onClick={go('/financeiro')} />
           </div>
           <p className="money-note">Indicadores diferentes: não devem ser somados.</p>

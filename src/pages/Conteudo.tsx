@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink, Link2, Pencil, Trash2 } from 'lucide-react'
+import { Check, Copy, ExternalLink, Link2, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { db } from '../data/db'
 import { useOpenFromUrl, useOptions, usePeople, useRun, useTable } from '../data/hooks'
@@ -23,6 +23,7 @@ export default function Conteudo() {
   const [mode, setMode] = useState<'kb' | 'list' | 'mes'>('kb')
   const [f, setF] = useState({ c: '', s: '', w: '', q: '' })
   const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
+  const [day, setDay] = useState<string | null>(null)
   const [editing, setEditing] = useState<Content | { date?: string } | null>(null)
   useOpenFromUrl('conteudo', contents.data, setEditing)
 
@@ -30,6 +31,8 @@ export default function Conteudo() {
   const L = all.filter((c) => (!f.c || c.client_id === f.c) && (!f.s || c.status_id === f.s) && (!f.w || c.owner_id === f.w)
     && (!f.q || c.title.toLowerCase().includes(f.q.toLowerCase())))
     .sort((a, b) => (a.publish_date ?? '9').localeCompare(b.publish_date ?? '9'))
+  const postsOn = (d: string) => L.filter((c) => c.publish_date === d)
+  const dayTitle = (d: string) => { const x = new Date(d + 'T12:00').toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }); return x.charAt(0).toUpperCase() + x.slice(1) }
   const cname = (id: string | null) => clients.data?.find((c) => c.id === id)?.name ?? 'Sem cliente'
   const fname = (id: string | null) => formats.byId(id)?.label
   const canWrite = can('producao', 'write')
@@ -96,14 +99,14 @@ export default function Conteudo() {
           )} />
       ) : (
         <MonthGrid month={month} onMonth={setMonth}
-          onDay={(d) => canWrite && setEditing({ date: d })}
-          dayLabel={(d) => `${d}: ${L.filter((c) => c.publish_date === d).length} conteúdos`}
+          onDay={(d) => setDay(d)}
+          dayLabel={(d) => `${d}: ${postsOn(d).length} conteúdos`}
           renderDay={(d) => {
-            const list = L.filter((c) => c.publish_date === d)
+            const list = postsOn(d)
             return (
               <>
                 {list.slice(0, 3).map((c) => (
-                  <em key={c.id} role="button" tabIndex={-1} onClick={(e) => { e.stopPropagation(); setEditing(c) }}
+                  <em key={c.id}
                     style={{ background: c.posted_at ? '#2e9e6a' : contentLate(c) ? '#c0392b' : status.byId(c.status_id)?.color ?? '#55555f' }}>
                     {c.posted_at ? '✓ ' : ''}{c.title}
                   </em>
@@ -112,6 +115,29 @@ export default function Conteudo() {
               </>
             )
           }} />
+      )}
+
+      {day && (
+        <Modal open onClose={() => setDay(null)} title={dayTitle(day)}
+          footer={<>
+            {canWrite && <button className="btn primary" onClick={() => { setEditing({ date: day }); setDay(null) }}><Plus aria-hidden />Novo conteúdo neste dia</button>}
+            <button className="btn" onClick={() => setDay(null)}>Fechar</button>
+          </>}>
+          {postsOn(day).length ? postsOn(day).map((c) => {
+            const st = status.byId(c.status_id)
+            const late = contentLate(c)
+            const color = c.posted_at ? '#2e9e6a' : late ? '#c0392b' : st?.color ?? '#5b4bdb'
+            return (
+              <button key={c.id} type="button" className="row" onClick={() => { setEditing(c); setDay(null) }} style={{ borderLeft: `5px solid ${color}` }}>
+                <div>
+                  <b>{c.title}</b><br />
+                  <small>{cname(c.client_id)}{c.publish_time ? ` · ${c.publish_time.slice(0, 5)}` : ''} · {people.name(c.owner_id) || 'sem responsável'}</small>
+                </div>
+                <Tag color={late ? '#c0392b' : st?.color}>{late ? 'Atrasado' : st?.label ?? '—'}</Tag>
+              </button>
+            )
+          }) : <p className="mu">Nenhum conteúdo para publicar neste dia</p>}
+        </Modal>
       )}
 
       {editing && <ContentForm key={'id' in editing ? editing.id : 'new'} content={'id' in editing ? editing as Content : null}
@@ -141,10 +167,12 @@ export function ContentForm({ content, date, defaultClient, onClose }: { content
     title: content?.title ?? '', client_id: content?.client_id ?? defaultClient ?? '', format_id: content?.format_id ?? '',
     status_id: content?.status_id ?? '', owner_id: content?.owner_id ?? (own ? me : ''), reviewer_id: content?.reviewer_id ?? '',
     due_date: content?.due_date ?? '', publish_date: content?.publish_date ?? date ?? '', publish_time: content?.publish_time?.slice(0, 5) ?? '',
+    recurrence: content?.recurrence?.freq ?? '',
     channel: content?.channel ?? 'Instagram', objective: content?.objective ?? '', briefing: content?.briefing ?? '',
     caption: content?.caption ?? '', links: content?.links ?? '', posted_url: content?.posted_url ?? '',
   })
   const [f, setF] = useState(initial)
+  const [quickLink, setQuickLink] = useState('')
   const cancelEdit = () => { setF(initial()); setEditing(false) }
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   const statusId = f.status_id || status.list[0]?.id || ''
@@ -156,7 +184,9 @@ export function ContentForm({ content, date, defaultClient, onClose }: { content
   const payload = (overrideStatus?: string) => ({
     title: f.title.trim(), client_id: f.client_id || null, format_id: formatId || null, status_id: overrideStatus ?? (statusId || null),
     owner_id: f.owner_id || null, reviewer_id: f.reviewer_id || null, due_date: f.due_date || null,
-    publish_date: f.publish_date || null, publish_time: f.publish_time || null, channel: nn(f.channel), objective: nn(f.objective),
+    publish_date: f.publish_date || null, publish_time: f.publish_time || null,
+    recurrence: f.recurrence ? { freq: f.recurrence as 'daily' | 'weekly' | 'monthly' } : null,
+    channel: nn(f.channel), objective: nn(f.objective),
     briefing: nn(f.briefing), caption: nn(f.caption), links: nn(f.links), posted_url: nn(f.posted_url),
   })
 
@@ -170,19 +200,41 @@ export function ContentForm({ content, date, defaultClient, onClose }: { content
     if (!content || !(await confirm('Excluir este conteúdo?', { danger: true, confirmLabel: 'Excluir' }))) return
     if (await run(() => db.remove('contents', { id: content.id }), 'Conteúdo excluído')) onClose()
   }
-  const links = (f.links || '').split('\n').map((l) => l.trim()).filter((l) => /^https?:\/\//i.test(l))
+  const parseLinks = (raw: string) => raw.split('\n').map((l) => l.trim()).filter((l) => /^https?:\/\//i.test(l))
+  const links = parseLinks(f.links || '')
+  const savedLinks = parseLinks(content?.links || '')
+  const hasExternalLink = links.length > 0
   const nowIso = new Date().toISOString()
   const activeLink = (approvalLinks.data ?? []).find((l) => !l.revoked_at && l.expires_at > nowIso && !(approvals.data ?? []).some((a) => a.link_id === l.id))
   const activeUrl = activeLink ? `${window.location.origin}/aprovar/${activeLink.token}` : null
 
   async function copyLink(url: string) {
-    try { await navigator.clipboard.writeText(url); toast('Link copiado') }
+    if (!savedLinks.length && !links.length) {
+      toast('Adicione antes o link externo da imagem/vídeo (Canva, Drive) para o cliente visualizar.', true)
+      return
+    }
+    try { await navigator.clipboard.writeText(url); toast('Link público copiado') }
     catch { toast('Copie o link exibido no campo', true) }
   }
   async function createApprovalLink() {
     if (!content) return
-    const res = await run(() => db.insert('content_approval_links', { content_id: content.id }), 'Link de aprovação gerado')
-    if (res && res !== true) void copyLink(`${window.location.origin}/aprovar/${res.token}`)
+    const rawLinks = links.length ? f.links : quickLink.trim()
+    const validList = parseLinks(rawLinks)
+    if (!validList.length) {
+      toast('Adicione o link externo onde está a imagem ou vídeo (ex.: Canva, Google Drive) antes de gerar o link de aprovação.', true)
+      return
+    }
+    const res = await run(async () => {
+      if (nn(rawLinks) !== (content.links ?? null)) {
+        await db.update('contents', { id: content.id }, { links: nn(rawLinks) })
+        setF((prev) => ({ ...prev, links: rawLinks }))
+        setQuickLink('')
+      }
+      return db.insert('content_approval_links', { content_id: content.id })
+    }, 'Link público de aprovação gerado')
+    if (res && res !== true) {
+      try { await navigator.clipboard.writeText(`${window.location.origin}/aprovar/${res.token}`) } catch { /* ok */ }
+    }
   }
   async function revokeApprovalLink(linkId: string) {
     await run(() => db.update('content_approval_links', { id: linkId }, { revoked_at: new Date().toISOString() }), 'Link revogado')
@@ -219,11 +271,16 @@ export function ContentForm({ content, date, defaultClient, onClose }: { content
           <Field label="Prazo de produção"><input type="date" value={f.due_date} onChange={set('due_date')} /></Field>
           <Field label="Data de publicação" hint="Aparece na Agenda e no calendário do Início"><input type="date" value={f.publish_date} onChange={set('publish_date')} /></Field>
           <Field label="Horário de publicação"><input type="time" value={f.publish_time} onChange={set('publish_time')} /></Field>
+          <Field label="Repetir" hint="Ao marcar como postado, a próxima ocorrência é criada automaticamente">
+            <Select value={f.recurrence} onChange={set('recurrence')} placeholder="Não repete"
+              options={[{ value: 'daily', label: 'Diariamente' }, { value: 'weekly', label: 'Semanalmente' }, { value: 'monthly', label: 'Mensalmente' }]} />
+          </Field>
           <Field label="Objetivo"><input value={f.objective} onChange={set('objective')} placeholder="Ex.: engajamento, divulgar lançamento" /></Field>
           <Field label="Briefing" full><textarea rows={3} value={f.briefing} onChange={set('briefing')} placeholder="O que o cliente pediu, público, tom, referências de marca" /></Field>
           <Field label="Legenda e roteiro" full><textarea rows={5} value={f.caption} onChange={set('caption')} placeholder="Texto da legenda, roteiro do vídeo, hashtags" /></Field>
-          <Field label="Referências e links de visualização" full hint="Um link por linha: pasta do Drive, arquivo do vídeo, referências">
-            <textarea rows={2} value={f.links} onChange={set('links')} placeholder="https://…" />
+          <Field label="Links de visualização do material (Canva, Google Drive, vídeo…)" full
+            hint="Obrigatório antes de gerar o link público de aprovação. Informe um link por linha (https://…)">
+            <textarea rows={2} value={f.links} onChange={set('links')} placeholder="https://www.canva.com/… ou https://drive.google.com/…" />
           </Field>
           {(isPosted || content?.posted_at) && <Field label="Link da publicação" full><input value={f.posted_url} onChange={set('posted_url')} placeholder="https://instagram.com/p/…" /></Field>}
         </div>
@@ -233,15 +290,39 @@ export function ContentForm({ content, date, defaultClient, onClose }: { content
       )}
       {content && (
         <fieldset className="box">
-          <legend>Aprovação externa (link para o cliente)</legend>
+          <legend>Aprovação pública (link para o cliente)</legend>
           {activeUrl ? (
-            <div className="toolbar" style={{ margin: 0 }}>
-              <input readOnly value={activeUrl} onFocus={(e) => e.currentTarget.select()} style={{ flex: 1, minWidth: 200 }} aria-label="Link de aprovação" />
-              <button type="button" className="btn" onClick={() => copyLink(activeUrl)}><Copy aria-hidden />Copiar</button>
-              {canEdit && <button type="button" className="btn danger" onClick={() => revokeApprovalLink(activeLink!.id)}><Trash2 aria-hidden />Revogar</button>}
+            <div style={{ display: 'grid', gap: 8 }}>
+              {!hasExternalLink && (
+                <p className="mu" style={{ margin: 0, color: 'var(--er)', fontSize: 13 }}>
+                  Adicione o link externo onde está a imagem ou vídeo (Canva, Google Drive) antes de enviar ao cliente.
+                </p>
+              )}
+              <div className="toolbar" style={{ margin: 0 }}>
+                <input readOnly value={activeUrl} onFocus={(e) => e.currentTarget.select()} style={{ flex: 1, minWidth: 200 }} aria-label="Link de aprovação" />
+                <button type="button" className="btn" onClick={() => copyLink(activeUrl)}><Copy aria-hidden />Copiar</button>
+                <a className="btn" href={activeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Visualizar página</a>
+                {canEdit && <button type="button" className="btn danger" onClick={() => revokeApprovalLink(activeLink!.id)}><Trash2 aria-hidden />Revogar</button>}
+              </div>
             </div>
           ) : canEdit ? (
-            <button type="button" className="btn" onClick={createApprovalLink}><Link2 aria-hidden />Gerar link de aprovação</button>
+            hasExternalLink ? (
+              <button type="button" className="btn primary" onClick={createApprovalLink}><Link2 aria-hidden />Gerar link público de aprovação</button>
+            ) : (
+              <div style={{ display: 'grid', gap: 10 }}>
+                <p className="mu" style={{ margin: 0, fontSize: 13 }}>
+                  Antes de gerar o link público de aprovação, adicione o link externo onde está a imagem ou vídeo (ex.: Canva, Google Drive) para o cliente visualizar o post:
+                </p>
+                <div className="toolbar" style={{ margin: 0 }}>
+                  <input type="url" value={quickLink} onChange={(e) => setQuickLink(e.target.value)}
+                    placeholder="https://www.canva.com/… ou https://drive.google.com/…" style={{ flex: 1, minWidth: 220 }}
+                    aria-label="Link externo do material" />
+                  <button type="button" className="btn primary" disabled={!parseLinks(quickLink).length} onClick={createApprovalLink}>
+                    <Link2 aria-hidden />Salvar link e gerar aprovação
+                  </button>
+                </div>
+              </div>
+            )
           ) : <p className="mu" style={{ margin: 0 }}>Nenhum link de aprovação ativo</p>}
           {(approvals.data ?? []).length > 0 && (
             <div className="hist" style={{ marginTop: 12 }}>
