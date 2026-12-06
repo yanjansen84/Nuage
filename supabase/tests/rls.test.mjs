@@ -758,3 +758,144 @@ await as(U.ceo, async () => {
     })
   })
 }
+
+// ---------- Correções de auditoria (save_event, RLS eventos e Financeiro own) ----------
+{
+  const tenta = async (sql, params) => { try { await q(sql, params); return null } catch (e) { return e.message } }
+  const empB = '00000000-0000-0000-0000-000000000002'
+  const uBAdmin = '00000000-0000-0000-0000-0000000000b1'
+  const uBUser  = '00000000-0000-0000-0000-0000000000b2'
+  await q(`update companies set active = true where id = $1`, [empB])
+  const cliB = (await q(`select id from clients where company_id = $1 limit 1`, [empB])).rows[0].id
+  let evMultiId
+
+  // 1) save_event: criação atômica com 2 participantes + edição trocando participantes
+  await as(U.ceo, async () => {
+    evMultiId = (await q(
+      `select public.save_event($1, $2::jsonb, $3::uuid[], $4, $5) id`,
+      [
+        null,
+        JSON.stringify({ title: 'Auditoria multi', date: '2027-01-04', time: '10:00', all_company: false }),
+        [U.des, U.fin],
+        null,
+        null,
+      ],
+    )).rows[0].id
+    const evRow = (await q(`select all_company, profile_id from events where id = $1`, [evMultiId])).rows[0]
+    const parts = (await q(`select profile_id from event_participants where event_id = $1 order by profile_id`, [evMultiId])).rows.map((r) => r.profile_id)
+    ok(evRow && evRow.all_company === false && evRow.profile_id === null && parts.length === 2 && parts.includes(U.des) && parts.includes(U.fin),
+      'save_event: cria evento atômico com 2 participantes')
+
+    // Editar trocando os participantes
+    await q(
+      `select public.save_event($1, $2::jsonb, $3::uuid[], $4, $5)`,
+      [
+        evMultiId,
+        JSON.stringify({ title: 'Auditoria multi editada', date: '2027-01-05', time: '11:00', all_company: false }),
+        [U.ceo, U.des],
+        null,
+        null,
+      ],
+    )
+    const partsAfter = (await q(`select profile_id from event_participants where event_id = $1 order by profile_id`, [evMultiId])).rows.map((r) => r.profile_id)
+    ok(partsAfter.length === 2 && partsAfter.includes(U.ceo) && partsAfter.includes(U.des) && !partsAfter.includes(U.fin),
+      'save_event: edita trocando os participantes do evento')
+
+    // Série semanal de 3 ocorrências com participantes (notifica apenas o 1º)
+    let desEvBefore = 0
+    await as(U.des, async () => { desEvBefore = await count(`select count(*) n from notifications where kind='event'`) })
+    const seriesRoot = (await q(
+      `select public.save_event($1, $2::jsonb, $3::uuid[], $4, $5) id`,
+      [
+        null,
+        JSON.stringify({ title: 'Daily semanal 3x', date: '2027-02-01', time: '09:30', all_company: false }),
+        [U.des, U.fin],
+        'weekly',
+        3,
+      ],
+    )).rows[0].id
+    const serRows = (await q(
+      `select id, date::text d, series_id, recurrence_source_id from events where id = $1 or recurrence_source_id = $1 order by date`,
+      [seriesRoot],
+    )).rows
+    const totalSerParts = Number((await q(
+      `select count(*) n from event_participants where event_id in (select id from events where id = $1 or recurrence_source_id = $1)`,
+      [seriesRoot],
+    )).rows[0].n)
+    let desEvAfter = 0
+    await as(U.des, async () => { desEvAfter = await count(`select count(*) n from notifications where kind='event'`) })
+    ok(
+      serRows.length === 3
+        && serRows[0].d === '2027-02-01' && serRows[0].recurrence_source_id === null
+        && serRows[1].d === '2027-02-08' && serRows[1].recurrence_source_id === seriesRoot
+        && serRows[2].d === '2027-02-15' && serRows[2].recurrence_source_id === seriesRoot
+        && serRows[0].series_id && serRows[1].series_id === serRows[0].series_id && serRows[2].series_id === serRows[0].series_id
+        && totalSerParts === 6
+        && desEvAfter - desEvBefore === 1,
+      'save_event: cria série semanal de 3 ocorrências com participantes e notifica só a primeira',
+    )
+  })
+
+  // Não-criador / não-admin não edita evento de outro via save_event; rollback com participante de outra empresa;
+  // update/insert bloqueados na política de events
+  await as(U.des, async () => {
+    const errEdit = await tenta(
+      `select public.save_event($1, $2::jsonb, $3::uuid[], null, null)`,
+      [evMultiId, JSON.stringify({ title: 'Sequestro', date: '2027-01-05', all_company: true }), []],
+    )
+    ok(!!errEdit, 'save_event: usuário que não é criador nem admin não consegue editar evento de outro')
+
+    const beforeTotal = await count(`select count(*) n from events where title = 'Rollback cross-company'`)
+    const errCross = await tenta(
+      `select public.save_event(null, $1::jsonb, $2::uuid[], null, null)`,
+      [JSON.stringify({ title: 'Rollback cross-company', date: '2027-03-01', all_company: false }), [U.des, uBUser]],
+    )
+    const afterTotal = await count(`select count(*) n from events where title = 'Rollback cross-company'`)
+    ok(!!errCross && beforeTotal === 0 && afterTotal === 0,
+      'save_event: participante de outra empresa é rejeitado e faz rollback sem gravar nada')
+
+    const errFakeCreator = await tenta(
+      `insert into events (title, date, created_by) values ('Falsificado', '2027-03-02', $1)`,
+      [U.ceo],
+    )
+    ok(!!errFakeCreator, 'events RLS insert: bloqueia created_by forjado para outro usuário')
+
+    const myEv = (await q(
+      `insert into events (title, date, all_company, profile_id) values ('Meu evento válido', '2027-03-03', true, null) returning id`,
+    )).rows[0].id
+    const errCrossCli = await tenta(`update events set client_id = $1 where id = $2`, [cliB, myEv])
+    const errCrossProf = await tenta(`update events set profile_id = $1 where id = $2`, [uBUser, myEv])
+    ok(!!errCrossCli && !!errCrossProf,
+      'events RLS editar evento: bloqueia update apontando client_id ou profile_id para outra empresa')
+  })
+
+  // 2) Financeiro com escopo own vê todo faturamento/pagamentos/contas da empresa, sem vazar outra empresa
+  await as(U.ceo, async () => {
+    await q(
+      `insert into user_permissions (user_id, module, scope, can_write, can_delete)
+       values ($1, 'financeiro', 'own', false, false)
+       on conflict (user_id, module) do update set scope = 'own', can_write = false, can_delete = false`,
+      [U.des],
+    )
+    await q(`insert into bills (description, amount, due_date, created_by) values ('Conta CEO Empresa A', 550, '2027-01-20', $1)`, [U.ceo])
+    const conA = (await q(`select id from contracts where company_id = '00000000-0000-0000-0000-000000000001' limit 1`)).rows[0].id
+    await q(`insert into payments (contract_id, notes, amount, due_date) values ($1, 'Mensalidade Empresa A', 1500, '2027-01-25')`, [conA])
+  })
+  await as(uBAdmin, async () => {
+    await q(`insert into bills (description, amount, due_date) values ('Conta Empresa B', 999, '2027-01-20')`)
+    const conB2 = (await q(`select id from contracts where company_id = $1 limit 1`, [empB])).rows[0].id
+    await q(`insert into payments (contract_id, notes, amount, due_date) values ($1, 'Mensalidade Empresa B', 3000, '2027-01-25')`, [conB2])
+  })
+
+  await as(U.des, async () => {
+    const payA = await count(`select count(*) n from payments where notes = 'Mensalidade Empresa A'`)
+    const billA = await count(`select count(*) n from bills where description = 'Conta CEO Empresa A'`)
+    const payB = await count(`select count(*) n from payments where notes = 'Mensalidade Empresa B'`)
+    const billB = await count(`select count(*) n from bills where description = 'Conta Empresa B'`)
+    const mrrOwn = Number((await q(`select public.finance_contracted_mrr() m`)).rows[0].m)
+    ok(payA === 1 && billA === 1 && payB === 0 && billB === 0 && mrrOwn > 0,
+      'Financeiro escopo own: lê pagamentos, contas de outros usuários e MRR da própria empresa, sem ver outra empresa')
+  })
+
+  await q(`update companies set active = false where id = $1`, [empB])
+}

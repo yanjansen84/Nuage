@@ -2,7 +2,7 @@
 // Supabase para que "Ver como" mostre exatamente o que cada cargo veria.
 import { DEMO_COMPANY_ID, DEMO_USER_ID, demoSeed } from '../lib/demo'
 import type { Company } from '../lib/types'
-import type { Db, Match } from './db'
+import type { Db, Match, SaveEventInput } from './db'
 import type { ClientService, PublicApprovalInfo, Table, Tables } from './types'
 
 type Store = { [K in Table]: Tables[K][] }
@@ -143,7 +143,13 @@ function canWrite(t: Table, r: AnyRow, op: Op): boolean {
     case 'task_collaborators': case 'task_dependencies': return write('projetos')
     case 'task_checklist': return write('projetos') && visible('tasks', r.task_id)
     case 'comments': return op === 'insert' ? r.author_id === me() : (r.author_id === me() || admin())
-    case 'events': return op === 'insert' ? true : (r.created_by === me() || admin())
+    case 'events': {
+      const sameCo = (tbl: 'clients' | 'profiles', id: unknown) =>
+        id == null || rows(tbl).some((x) => x.id === id && x.company_id === myCompanyId())
+      if (!sameCo('clients', r.client_id) || !sameCo('profiles', r.profile_id)) return false
+      if (op === 'insert') return r.created_by == null || r.created_by === me()
+      return r.created_by === me() || admin()
+    }
     case 'event_participants': {
       const ev = rows('events').find((x) => x.id === r.event_id)
       return !!ev && (ev.created_by === me() || admin())
@@ -366,6 +372,121 @@ export const demoDb: Db = {
     if (table === 'contracts') store.contract_items = rows('contract_items').filter((x) => !ids.includes(x.contract_id)) as never
     if (table === 'service_offers') store.offer_prices = rows('offer_prices').filter((x) => !ids.includes(x.offer_id)) as never
     persist()
+  },
+  async saveEvent(input: SaveEventInput) {
+    await delay()
+    if (!companyActive()) throw new Error(DENIED)
+    const cid = myCompanyId()
+    const parts = Array.from(new Set((input.participants ?? []).filter(Boolean)))
+    const allCompany = input.data.all_company ?? parts.length === 0
+    if (!allCompany && parts.length === 0) throw new Error('Selecione ao menos um participante ou escolha Toda a agência')
+    const title = input.data.title?.trim() ?? ''
+    if (!title) throw new Error('Informe o título do compromisso')
+    if (!input.data.date) throw new Error('Informe a data do compromisso')
+    const clientId = input.data.client_id || null
+    if (clientId && !rows('clients').some((c) => c.id === clientId && c.company_id === cid)) {
+      throw new Error(DENIED)
+    }
+    for (const pid of (allCompany ? [] : parts)) {
+      if (!rows('profiles').some((p) => p.id === pid && p.company_id === cid)) throw new Error(DENIED)
+    }
+    const freq = input.freq ?? null
+    let count = 1
+    if (freq) {
+      if (freq !== 'daily' && freq !== 'weekly' && freq !== 'monthly') throw new Error('Frequência de recorrência inválida')
+      count = input.count ?? 12
+      if (count < 2 || count > 52) throw new Error('A quantidade de repetições deve ficar entre 2 e 52')
+    }
+
+    const shiftEv = (iso: string, step: number) => {
+      const [y, m, d] = iso.split('-').map(Number)
+      if (freq === 'monthly') {
+        const t = new Date(y, m - 1 + step, 1)
+        const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate()
+        return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
+      }
+      const dt = new Date(y, m - 1, d, 12)
+      dt.setDate(dt.getDate() + (freq === 'weekly' ? step * 7 : step))
+      return dt.toLocaleDateString('sv-SE')
+    }
+
+    const chosen = allCompany ? [] : parts
+    const profileId = chosen.length === 1 ? chosen[0] : null
+    const basePatch = {
+      title,
+      date: input.data.date,
+      time: input.data.time || null,
+      all_company: allCompany,
+      profile_id: profileId,
+      client_id: clientId,
+      notes: input.data.notes ?? null,
+    }
+
+    if (input.id) {
+      const existing = rows('events').find((x) => x.id === input.id && x.company_id === cid)
+      if (!existing || !(existing.created_by === me() || admin())) throw new Error(DENIED)
+      const before = clone(existing)
+      if (freq && !existing.series_id) {
+        const seriesId = uuid()
+        Object.assign(existing, basePatch, { series_id: seriesId, recurrence: { freq }, recurrence_source_id: null })
+        store.event_participants = rows('event_participants').filter((p) => p.event_id !== existing.id) as never
+        for (const pid of chosen) rows('event_participants').push({ company_id: cid, event_id: existing.id, profile_id: pid })
+        for (let i = 1; i < count; i++) {
+          const occId = uuid()
+          const occ = defaults('events', {
+            id: occId,
+            company_id: cid,
+            ...basePatch,
+            date: shiftEv(basePatch.date, i),
+            series_id: seriesId,
+            recurrence: { freq },
+            recurrence_source_id: existing.id,
+          })
+          rows('events').push(occ)
+          for (const pid of chosen) rows('event_participants').push({ company_id: cid, event_id: occId, profile_id: pid })
+        }
+      } else {
+        Object.assign(existing, basePatch)
+        store.event_participants = rows('event_participants').filter((p) => p.event_id !== existing.id) as never
+        for (const pid of chosen) rows('event_participants').push({ company_id: cid, event_id: existing.id, profile_id: pid })
+      }
+      audit('events', 'update', before, existing)
+      persist()
+      return String(existing.id)
+    }
+
+    const rootId = uuid()
+    const seriesId = freq ? uuid() : null
+    const rec = freq ? { freq } : null
+    const root = defaults('events', {
+      id: rootId,
+      company_id: cid,
+      ...basePatch,
+      series_id: seriesId,
+      recurrence: rec,
+      recurrence_source_id: null,
+    })
+    rows('events').push(root)
+    for (const pid of chosen) rows('event_participants').push({ company_id: cid, event_id: rootId, profile_id: pid })
+    if (freq) {
+      for (let i = 1; i < count; i++) {
+        const occId = uuid()
+        const occ = defaults('events', {
+          id: occId,
+          company_id: cid,
+          ...basePatch,
+          date: shiftEv(basePatch.date, i),
+          series_id: seriesId,
+          recurrence: rec,
+          recurrence_source_id: rootId,
+        })
+        rows('events').push(occ)
+        for (const pid of chosen) rows('event_participants').push({ company_id: cid, event_id: occId, profile_id: pid })
+      }
+    }
+    audit('events', 'insert', null, root)
+    persist()
+    return rootId
   },
   async activateContract(contractId, ownerId) {
     await delay()

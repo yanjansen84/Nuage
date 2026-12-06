@@ -26,6 +26,22 @@ export interface NewCompanyInput {
 }
 export interface NewCompanyResult { company: Tables['companies']; admin: NewUserResult }
 
+export interface SaveEventInput {
+  id?: string | null
+  data: {
+    title: string
+    date: string
+    time: string | null
+    all_company: boolean
+    profile_id: string | null
+    client_id: string | null
+    notes: string | null
+  }
+  participants: string[]
+  freq: 'daily' | 'weekly' | 'monthly' | null
+  count: number | null
+}
+
 export interface Db {
   list<T extends Table>(table: T, match?: Match<T>, order?: Order, limit?: number): Promise<Tables[T][]>
   /** Uma página de resultados com o total, para tabelas grandes (ex.: auditoria). */
@@ -35,6 +51,7 @@ export interface Db {
   update<T extends Table>(table: T, match: Match<T>, patch: Partial<Tables[T]>): Promise<void>
   upsert<T extends Table>(table: T, row: Partial<Tables[T]>, onConflict: string): Promise<void>
   remove<T extends Table>(table: T, match: Match<T>): Promise<void>
+  saveEvent(input: SaveEventInput): Promise<string>
   activateContract(contractId: string, ownerId: string | null): Promise<string>
   clientServices(): Promise<ClientService[]>
   contractedMrr(): Promise<number>
@@ -104,6 +121,17 @@ const supabaseDb: Db = {
   async remove(table, match) {
     const { error } = await supabase.from(table).delete().match(match as Record<string, unknown>)
     fail(error)
+  },
+  async saveEvent(input) {
+    const { data, error } = await supabase.rpc('save_event', {
+      p_id: input.id ?? null,
+      p_data: input.data,
+      p_participants: input.participants,
+      p_freq: input.freq ?? null,
+      p_count: input.count ?? null,
+    })
+    fail(error)
+    return data as string
   },
   async activateContract(contractId, ownerId) {
     const { data, error } = await supabase.rpc('activate_contract', { p_contract: contractId, p_owner: ownerId })

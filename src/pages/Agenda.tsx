@@ -214,27 +214,6 @@ export default function Agenda() {
   )
 }
 
-function newUuid() {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  const b = crypto.getRandomValues(new Uint8Array(16))
-  b[6] = (b[6] & 0x0f) | 0x40
-  b[8] = (b[8] & 0x3f) | 0x80
-  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
-}
-
-function shiftEventDate(isoDate: string, freq: 'daily' | 'weekly' | 'monthly', step: number) {
-  const [y, m, d] = isoDate.split('-').map(Number)
-  if (freq === 'monthly') {
-    const t = new Date(y, m - 1 + step, 1)
-    const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate()
-    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
-  }
-  const dt = new Date(y, m - 1, d, 12)
-  dt.setDate(dt.getDate() + (freq === 'weekly' ? step * 7 : step))
-  return dt.toLocaleDateString('sv-SE')
-}
-
 const FREQ_LABEL: Record<string, string> = { daily: 'Diário', weekly: 'Semanal', monthly: 'Mensal' }
 
 export function EventForm({ event, date, defaultClient, allEvents = [], onClose }: { event: EventRow | null; date: string; defaultClient: string; allEvents?: EventRow[]; onClose: () => void }) {
@@ -278,73 +257,26 @@ export function EventForm({ event, date, defaultClient, allEvents = [], onClose 
   )
   const nextInSeries = event?.series_id ? allEvents.filter((e) => e.series_id === event.series_id && e.date >= event.date) : []
 
-  async function syncParticipants(eventIds: string[], chosenIds: string[]) {
-    for (const eid of eventIds) await db.remove('event_participants', { event_id: eid })
-    if (!allCompany && chosenIds.length) {
-      await db.insertMany('event_participants', eventIds.flatMap((eid) => chosenIds.map((pid) => ({ event_id: eid, profile_id: pid }))))
-    }
-  }
-
   async function save() {
     if (!valid) return
     const chosenIds = allCompany ? [] : selectedIds
     const primaryProfile = allCompany ? null : (chosenIds.length === 1 ? chosenIds[0] : null)
-    const base = {
-      title: f.title.trim(), date: f.date, time: f.time || null,
-      all_company: allCompany, profile_id: primaryProfile,
-      client_id: f.client_id || null, notes: nn(f.notes),
-    }
-    const freq = f.recurrence ? (f.recurrence as 'daily' | 'weekly' | 'monthly') : null
-    const ok = await run(async () => {
-      if (event) {
-        if (canRepeat && freq) {
-          const series_id = newUuid()
-          await db.update('events', { id: event.id }, { ...base, series_id, recurrence: { freq }, recurrence_source_id: null })
-          await syncParticipants([event.id], chosenIds)
-          const extraIds = Array.from({ length: n - 1 }, () => newUuid())
-          const extraRows: Partial<EventRow>[] = extraIds.map((eid, idx) => ({
-            ...base,
-            id: eid,
-            date: shiftEventDate(f.date, freq, idx + 1),
-            series_id,
-            recurrence: { freq },
-            recurrence_source_id: event.id,
-          }))
-          await db.insertMany('events', extraRows)
-          if (!allCompany && chosenIds.length) {
-            await db.insertMany('event_participants', extraIds.flatMap((eid) => chosenIds.map((pid) => ({ event_id: eid, profile_id: pid }))))
-          }
-          return
-        }
-        await db.update('events', { id: event.id }, base)
-        await syncParticipants([event.id], chosenIds)
-        return
-      }
-
-      if (!freq) {
-        const created = await db.insert('events', { ...base, series_id: null, recurrence: null, recurrence_source_id: null })
-        if (!allCompany && chosenIds.length) {
-          await db.insertMany('event_participants', chosenIds.map((pid) => ({ event_id: created.id, profile_id: pid })))
-        }
-        return
-      }
-
-      const ids = Array.from({ length: n }, () => newUuid())
-      const series_id = newUuid()
-      // Todos os itens usam exatamente as mesmas chaves para compatibilidade com insert em lote do PostgREST
-      const rows: Partial<EventRow>[] = ids.map((eid, i) => ({
-        ...base,
-        id: eid,
-        date: i === 0 ? f.date : shiftEventDate(f.date, freq, i),
-        series_id,
-        recurrence: { freq },
-        recurrence_source_id: i === 0 ? null : ids[0],
-      }))
-      await db.insertMany('events', rows)
-      if (!allCompany && chosenIds.length) {
-        await db.insertMany('event_participants', ids.flatMap((eid) => chosenIds.map((pid) => ({ event_id: eid, profile_id: pid }))))
-      }
-    }, canRepeat && freq ? `${n} compromissos recorrentes salvos` : 'Compromisso salvo')
+    const freq = canRepeat && f.recurrence ? (f.recurrence as 'daily' | 'weekly' | 'monthly') : null
+    const ok = await run(() => db.saveEvent({
+      id: event?.id ?? null,
+      data: {
+        title: f.title.trim(),
+        date: f.date,
+        time: f.time || null,
+        all_company: allCompany,
+        profile_id: primaryProfile,
+        client_id: f.client_id || null,
+        notes: nn(f.notes),
+      },
+      participants: chosenIds,
+      freq,
+      count: freq ? n : null,
+    }), freq ? `${n} compromissos recorrentes salvos` : 'Compromisso salvo')
     if (ok) onClose()
   }
   async function remove(scope: 'um' | 'proximos' = 'um') {
