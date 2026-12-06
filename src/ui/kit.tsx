@@ -93,11 +93,13 @@ export function Loading() {
   return <p className="mu" role="status">Carregando…</p>
 }
 
-export function Kpi({ value, label, onClick, hint }: { value: ReactNode; label: string; onClick?: () => void; hint?: string }) {
+export function Kpi({ value, label, sub, onClick, hint }: { value: ReactNode; label: string; sub?: ReactNode; onClick?: () => void; hint?: string }) {
   const C = onClick ? 'button' : 'div'
   return (
     <C className="kpi" onClick={onClick} type={onClick ? 'button' : undefined} title={hint}>
-      <strong>{value}</strong>{label}
+      <strong>{value}</strong>
+      <span>{label}</span>
+      {sub && <small>{sub}</small>}
     </C>
   )
 }

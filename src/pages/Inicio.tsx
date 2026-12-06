@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useOptions, usePeople, useTable } from '../data/hooks'
+import { useOptions, usePeople, useTable, useContractedMrr } from '../data/hooks'
 import type { Content, EventRow, Task } from '../data/types'
 import { useAuth } from '../lib/auth'
 import { addDays, fd, Kpi, money, today } from '../ui/kit'
@@ -39,10 +39,12 @@ export default function Inicio() {
   const bills = useTable('bills', { enabled: fin })
   const contracts = useTable('contracts', { enabled: fin && can('contratos') })
   const items = useTable('contract_items', { enabled: fin && can('contratos') })
+  const mrrQ = useContractedMrr(fin && !can('contratos'))
   const people = usePeople()
   const [open, setOpen] = useState<Task | null>(null)
   // calendário "Agenda da agência" (como no protótipo)
   const events = useTable('events', { order: { column: 'date' } })
+  const eventParticipants = useTable('event_participants')
   const contents = useTable('contents', { enabled: can('producao') })
   const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const [day, setDay] = useState<string | null>(null)
@@ -67,8 +69,9 @@ export default function Inicio() {
   const B = bills.data ?? []
   const nAmt = (x: { amount: number | string }) => Number(x.amount) || 0
   const lateP = P.filter((p) => payState(p) === 'atrasado')
-  const contratado = (contracts.data ?? []).filter((k) => k.status === 'ativo')
+  const contratadoFromContracts = (contracts.data ?? []).filter((k) => k.status === 'ativo')
     .reduce((a, k) => a + contractMonthly((items.data ?? []).filter((i) => i.contract_id === k.id)), 0)
+  const contratado = can('contratos') ? contratadoFromContracts : (mrrQ.data ?? 0)
   const recebido = P.filter((p) => p.due_date.startsWith(ym) && p.status === 'pago').reduce((a, p) => a + nAmt(p), 0)
   const aReceber = P.filter((p) => p.due_date.startsWith(ym) && p.status !== 'cancelado' && p.status !== 'pago').reduce((a, p) => a + nAmt(p), 0)
   const pagoMes = B.filter((b) => b.due_date.startsWith(ym) && b.status === 'pago').reduce((a, b) => a + nAmt(b), 0)
@@ -136,7 +139,7 @@ export default function Inicio() {
         <>
           <h2>Saúde financeira · {new Date().toLocaleDateString('pt-BR', { month: 'long' })}</h2>
           <div className="kpis neutral">
-            {can('contratos') && <Kpi value={money(contratado)} label="contratado por mês" onClick={go('/financeiro')} />}
+            {fin && <Kpi value={money(contratado)} label="contratado por mês" onClick={go('/financeiro')} />}
             <Kpi value={money(recebido)} label="recebido no mês" onClick={go('/financeiro')} />
             <Kpi value={money(aReceber)} label="a receber no mês" onClick={go('/financeiro')} />
             <Kpi value={money(saldoMes)} label="saldo do mês" onClick={go('/financeiro?aba=pagar')} />
@@ -188,11 +191,15 @@ export default function Inicio() {
           </>}>
           {can('producao') && <div style={{ marginBottom: 16 }}><Seg value={daySec} onChange={setDaySec} items={[['ev', `Compromissos (${eventsOn(day).length})`], ['ct', `Conteúdos do dia (${postsOn(day).length})`]]} /></div>}
           {daySec === 'ev' ? (
-            eventsOn(day).length ? eventsOn(day).map((e) => (
-              <button key={e.id} type="button" className="row" onClick={() => { setEvent(e); setDay(null) }}>
-                <div><b>{e.title}</b><br /><small>{e.time ? e.time.slice(0, 5) : 'Dia todo'}{e.profile_id ? ` · ${people.name(e.profile_id)}` : ' · toda a agência'}{e.client_id && cname(e.client_id) ? ` · ${cname(e.client_id)}` : ''}</small></div>
-              </button>
-            )) : <p className="mu">Sem compromissos neste dia</p>
+            eventsOn(day).length ? eventsOn(day).map((e) => {
+              const ep = (eventParticipants.data ?? []).filter((x) => x.event_id === e.id).map((x) => people.name(x.profile_id)).filter(Boolean)
+              const who = ep.length ? ep.join(', ') : e.profile_id ? people.name(e.profile_id) : (e.all_company === false ? 'sem participantes' : 'toda a agência')
+              return (
+                <button key={e.id} type="button" className="row" onClick={() => { setEvent(e); setDay(null) }}>
+                  <div><b>{e.title}</b><br /><small>{e.time ? e.time.slice(0, 5) : 'Dia todo'} · {who}{e.client_id && cname(e.client_id) ? ` · ${cname(e.client_id)}` : ''}</small></div>
+                </button>
+              )
+            }) : <p className="mu">Sem compromissos neste dia</p>
           ) : (
             postsOn(day).length ? postsOn(day).map((c) => (
               <button key={c.id} type="button" className="row" onClick={() => { setContent(c); setDay(null) }} style={{ borderLeft: `5px solid ${c.posted_at ? '#2e9e6a' : '#5b4bdb'}` }}>
@@ -203,7 +210,7 @@ export default function Inicio() {
           )}
         </Modal>
       )}
-      {event && <EventForm event={'id' in event ? event : null} date={event.date} defaultClient="" onClose={() => setEvent(null)} />}
+      {event && <EventForm key={'id' in event ? event.id : `new-${event.date}`} event={'id' in event ? event : null} date={event.date} defaultClient="" allEvents={events.data ?? []} onClose={() => setEvent(null)} />}
       {content && <ContentForm key={'id' in content ? content.id : 'new'} content={'id' in content ? content as Content : null} date={'id' in content ? undefined : content.date} onClose={() => setContent(null)} />}
       {open && <TaskForm key={open.id} task={open} onClose={() => setOpen(null)} onOpen={setOpen} />}
     </>

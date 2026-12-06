@@ -64,6 +64,11 @@ export function useClientServices() {
   return useQuery({ queryKey: ['t', 'client_services'], queryFn: () => db.clientServices() })
 }
 
+/** Soma mensal recorrente dos contratos ativos (funciona para quem tem leitura no Financeiro). */
+export function useContractedMrr(enabled = true) {
+  return useQuery({ queryKey: ['t', 'contracted_mrr'], queryFn: () => db.contractedMrr(), enabled })
+}
+
 /**
  * Abre um registro vindo de link (ex.: notificação → /projetos?tarefa=<id>).
  * Quando a lista carrega, chama `open` com o item e tira o parâmetro da URL,

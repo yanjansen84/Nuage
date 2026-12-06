@@ -118,11 +118,12 @@ export interface Comment extends Row {
   resolved: boolean; created_at: string
 }
 export interface EventRow extends Row {
-  title: string; date: string; time: string | null; profile_id: string | null; client_id: string | null
+  title: string; date: string; time: string | null; profile_id: string | null; all_company?: boolean; client_id: string | null
   notes: string | null; recurrence?: { freq: 'daily' | 'weekly' | 'monthly' } | null
   series_id?: string | null; recurrence_source_id?: string | null
   created_by: string | null; created_at: string
 }
+export interface EventParticipant { event_id: string; profile_id: string }
 export interface Content extends Row {
   title: string; client_id: string | null; project_id: string | null; format_id: string | null; status_id: string | null
   channel: string | null; objective: string | null; briefing: string | null; caption: string | null; links: string | null
@@ -210,6 +211,7 @@ export interface Tables {
   task_checklist: TaskChecklistItem
   comments: Comment
   events: EventRow
+  event_participants: EventParticipant
   contents: Content
   content_history: ContentHistory
   content_approval_links: ContentApprovalLink

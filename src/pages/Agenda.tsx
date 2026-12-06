@@ -46,6 +46,7 @@ export default function Agenda() {
 
   const clients = useTable('clients', { order: { column: 'name' }, enabled: can('clientes') })
   const events = useTable('events', { order: { column: 'date' } })
+  const eventParticipants = useTable('event_participants')
   const tasks = useTable('tasks', { enabled: can('projetos') })
   const projects = useTable('projects', { enabled: can('projetos') })
   const contracts = useTable('contracts', { enabled: can('contratos') })
@@ -60,11 +61,21 @@ export default function Agenda() {
 
   const all = useMemo<Item[]>(() => {
     const out: Item[] = []
-    for (const e of events.data ?? []) out.push({
-      key: `e${e.id}`, kind: 'compromisso', date: e.date, time: e.time?.slice(0, 5), title: e.title,
-      sub: [cname(e.client_id), e.profile_id ? people.name(e.profile_id) : 'Toda a agência'].filter(Boolean).join(' · '),
-      clientId: e.client_id, open: () => setEvent(e),
-    })
+    for (const e of events.data ?? []) {
+      const partIds = (eventParticipants.data ?? []).filter((ep) => ep.event_id === e.id).map((ep) => ep.profile_id)
+      const who = partIds.length
+        ? partIds.map((pid) => people.name(pid)).filter(Boolean).join(', ')
+        : e.profile_id
+          ? people.name(e.profile_id)
+          : e.all_company === false
+            ? 'Sem participantes'
+            : 'Toda a agência'
+      out.push({
+        key: `e${e.id}`, kind: 'compromisso', date: e.date, time: e.time?.slice(0, 5), title: e.title,
+        sub: [cname(e.client_id), who].filter(Boolean).join(' · '),
+        clientId: e.client_id, open: () => setEvent(e),
+      })
+    }
     for (const c of contents.data ?? []) if (c.publish_date) out.push({
       key: `c${c.id}`, kind: 'conteudo', date: c.publish_date, time: c.publish_time?.slice(0, 5), title: c.title, done: !!c.posted_at,
       sub: [cname(c.client_id), c.channel, c.posted_at ? 'postado' : 'a postar'].filter(Boolean).join(' · '),
@@ -101,7 +112,7 @@ export default function Agenda() {
     })
     return out.sort((a, b) => (a.date + (a.time ?? '99')).localeCompare(b.date + (b.time ?? '99')))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [events.data, contents.data, tasks.data, projects.data, payments.data, contracts.data, leads.data, clients.data, people.data])
+  }, [events.data, eventParticipants.data, contents.data, tasks.data, projects.data, payments.data, contracts.data, leads.data, clients.data, people.data])
 
   const items = all.filter((i) => !hidden.includes(i.kind) && (!client || i.clientId === client))
   const kinds = (Object.keys(KIND) as Kind[]).filter((k) =>
@@ -198,7 +209,7 @@ export default function Agenda() {
       )}
       {content && <ContentForm key={content.id} content={content} onClose={() => setContent(null)} />}
       {task && <TaskForm key={task.id} task={task} onClose={() => setTask(null)} onOpen={setTask} />}
-      {event && <EventForm event={'id' in event ? event : null} date={event.date} defaultClient={client} allEvents={events.data ?? []} onClose={() => setEvent(null)} />}
+      {event && <EventForm key={'id' in event ? event.id : `new-${event.date}`} event={'id' in event ? event : null} date={event.date} defaultClient={client} allEvents={events.data ?? []} onClose={() => setEvent(null)} />}
     </>
   )
 }
@@ -232,43 +243,108 @@ export function EventForm({ event, date, defaultClient, allEvents = [], onClose 
   const { confirm } = useFeedback()
   const people = usePeople()
   const clients = useTable('clients', { order: { column: 'name' }, enabled: can('clientes') })
+  const existingParts = useTable('event_participants', { match: { event_id: event?.id ?? '' }, enabled: !!event })
   const me = db.currentUserId() ?? profile?.id
   const canEdit = !event || event.created_by === me || can('configuracoes', 'write')
   // compromisso existente abre só para leitura; "Editar" libera os campos
   const [editing, setEditing] = useState(!event)
+  const initialAllCompany = event ? (event.all_company ?? (event.profile_id == null)) : true
   const initial = () => ({
-    title: event?.title ?? '', date: event?.date ?? date, time: event?.time?.slice(0, 5) ?? '', profile_id: event?.profile_id ?? '',
+    title: event?.title ?? '', date: event?.date ?? date, time: event?.time?.slice(0, 5) ?? '',
     client_id: event?.client_id ?? defaultClient, notes: event?.notes ?? '', recurrence: event?.recurrence?.freq ?? '',
   })
   const [f, setF] = useState(initial)
+  const [allCompany, setAllCompany] = useState(initialAllCompany)
+  const [partIds, setPartIds] = useState<string[] | null>(null)
   const [times, setTimes] = useState('12')
-  const cancelEdit = () => { setF(initial()); setEditing(false) }
+
+  const savedParts = (existingParts.data ?? []).map((p) => p.profile_id)
+  const selectedIds = partIds ?? (savedParts.length ? savedParts : event?.profile_id ? [event.profile_id] : [])
+
+  const cancelEdit = () => {
+    setF(initial())
+    setAllCompany(initialAllCompany)
+    setPartIds(null)
+    setEditing(false)
+  }
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   const n = Math.min(52, Math.max(2, Math.trunc(Number(times)) || 0))
-  const valid = f.title.trim() && f.date && (!!event || !f.recurrence || Number(times) >= 2)
+  const canRepeat = !event || !event.series_id
+  const valid = Boolean(
+    f.title.trim()
+    && f.date
+    && (allCompany || selectedIds.length > 0)
+    && (!canRepeat || !f.recurrence || Number(times) >= 2),
+  )
   const nextInSeries = event?.series_id ? allEvents.filter((e) => e.series_id === event.series_id && e.date >= event.date) : []
+
+  async function syncParticipants(eventIds: string[], chosenIds: string[]) {
+    for (const eid of eventIds) await db.remove('event_participants', { event_id: eid })
+    if (!allCompany && chosenIds.length) {
+      await db.insertMany('event_participants', eventIds.flatMap((eid) => chosenIds.map((pid) => ({ event_id: eid, profile_id: pid }))))
+    }
+  }
 
   async function save() {
     if (!valid) return
+    const chosenIds = allCompany ? [] : selectedIds
+    const primaryProfile = allCompany ? null : (chosenIds.length === 1 ? chosenIds[0] : null)
     const base = {
       title: f.title.trim(), date: f.date, time: f.time || null,
-      profile_id: f.profile_id || null, client_id: f.client_id || null, notes: nn(f.notes),
+      all_company: allCompany, profile_id: primaryProfile,
+      client_id: f.client_id || null, notes: nn(f.notes),
     }
+    const freq = f.recurrence ? (f.recurrence as 'daily' | 'weekly' | 'monthly') : null
     const ok = await run(async () => {
-      if (event) return db.update('events', { id: event.id }, base)
-      if (!f.recurrence) return db.insert('events', base)
-      const freq = f.recurrence as 'daily' | 'weekly' | 'monthly'
+      if (event) {
+        if (canRepeat && freq) {
+          const series_id = newUuid()
+          await db.update('events', { id: event.id }, { ...base, series_id, recurrence: { freq }, recurrence_source_id: null })
+          await syncParticipants([event.id], chosenIds)
+          const extraIds = Array.from({ length: n - 1 }, () => newUuid())
+          const extraRows: Partial<EventRow>[] = extraIds.map((eid, idx) => ({
+            ...base,
+            id: eid,
+            date: shiftEventDate(f.date, freq, idx + 1),
+            series_id,
+            recurrence: { freq },
+            recurrence_source_id: event.id,
+          }))
+          await db.insertMany('events', extraRows)
+          if (!allCompany && chosenIds.length) {
+            await db.insertMany('event_participants', extraIds.flatMap((eid) => chosenIds.map((pid) => ({ event_id: eid, profile_id: pid }))))
+          }
+          return
+        }
+        await db.update('events', { id: event.id }, base)
+        await syncParticipants([event.id], chosenIds)
+        return
+      }
+
+      if (!freq) {
+        const created = await db.insert('events', { ...base, series_id: null, recurrence: null, recurrence_source_id: null })
+        if (!allCompany && chosenIds.length) {
+          await db.insertMany('event_participants', chosenIds.map((pid) => ({ event_id: created.id, profile_id: pid })))
+        }
+        return
+      }
+
+      const ids = Array.from({ length: n }, () => newUuid())
       const series_id = newUuid()
-      const rootId = newUuid()
-      const rows: Partial<EventRow>[] = Array.from({ length: n }, (_, i) => ({
+      // Todos os itens usam exatamente as mesmas chaves para compatibilidade com insert em lote do PostgREST
+      const rows: Partial<EventRow>[] = ids.map((eid, i) => ({
         ...base,
-        ...(i === 0 ? { id: rootId } : { recurrence_source_id: rootId }),
+        id: eid,
         date: i === 0 ? f.date : shiftEventDate(f.date, freq, i),
         series_id,
         recurrence: { freq },
+        recurrence_source_id: i === 0 ? null : ids[0],
       }))
-      return db.insertMany('events', rows)
-    }, event ? 'Compromisso salvo' : f.recurrence ? `${n} compromissos recorrentes salvos` : 'Compromisso salvo')
+      await db.insertMany('events', rows)
+      if (!allCompany && chosenIds.length) {
+        await db.insertMany('event_participants', ids.flatMap((eid) => chosenIds.map((pid) => ({ event_id: eid, profile_id: pid }))))
+      }
+    }, canRepeat && freq ? `${n} compromissos recorrentes salvos` : 'Compromisso salvo')
     if (ok) onClose()
   }
   async function remove(scope: 'um' | 'proximos' = 'um') {
@@ -300,9 +376,8 @@ export function EventForm({ event, date, defaultClient, allEvents = [], onClose 
           <Field label="Título *" full><input value={f.title} onChange={set('title')} autoFocus={!event} placeholder="Ex.: Reunião de alinhamento, captação de vídeo" /></Field>
           <Field label="Data *"><input type="date" value={f.date} onChange={set('date')} /></Field>
           <Field label="Horário"><input type="time" value={f.time} onChange={set('time')} /></Field>
-          <Field label="Participante"><Select value={f.profile_id} onChange={set('profile_id')} placeholder="Toda a agência" options={people.active.map((p) => ({ value: p.id, label: p.name }))} /></Field>
           {can('clientes') && <Field label="Cliente"><Select value={f.client_id} onChange={set('client_id')} placeholder="Sem cliente (interno)" options={(clients.data ?? []).map((c) => ({ value: c.id, label: c.name }))} /></Field>}
-          {!event && (
+          {canRepeat && (
             <>
               <Field label="Repetir" hint="Cria automaticamente as próximas ocorrências na agenda">
                 <Select value={f.recurrence} onChange={(e) => {
@@ -322,6 +397,51 @@ export function EventForm({ event, date, defaultClient, allEvents = [], onClose 
           )}
           <Field label="Observações" full><textarea value={f.notes} onChange={set('notes')} placeholder="Pauta, local, link da reunião…" /></Field>
         </div>
+
+        <fieldset className="box">
+          <legend>Participantes</legend>
+          <div className="toolbar" style={{ margin: '4px 0 8px' }}>
+            <Seg
+              value={allCompany ? 'all' : 'pick'}
+              onChange={(v) => {
+                if (v === 'all') setAllCompany(true)
+                else {
+                  setAllCompany(false)
+                  if (!selectedIds.length && me) setPartIds([me])
+                }
+              }}
+              items={[['all', 'Toda a agência'], ['pick', 'Selecionar participantes']]}
+            />
+            {!allCompany && editing && people.active.length > 0 && (
+              <>
+                <span className="spacer" />
+                <button type="button" className="btn sm ghost" onClick={() => setPartIds(people.active.map((p) => p.id))}>Marcar todos</button>
+                <button type="button" className="btn sm ghost" onClick={() => setPartIds([])}>Limpar</button>
+              </>
+            )}
+          </div>
+          {allCompany ? (
+            <p className="mu" style={{ margin: 0, fontSize: 13 }}>Todos os integrantes ativos da empresa serão incluídos e notificados.</p>
+          ) : (
+            <div className="checks">
+              {people.active.map((p) => (
+                <label key={p.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.includes(p.id)}
+                    onChange={(e) => setPartIds(e.target.checked ? [...selectedIds, p.id] : selectedIds.filter((x) => x !== p.id))}
+                  />
+                  {p.name}
+                </label>
+              ))}
+              {selectedIds.length === 0 && (
+                <p className="mu" style={{ width: '100%', margin: '4px 0 0', color: 'var(--er)', fontSize: 12 }}>
+                  Selecione ao menos um participante ou escolha "Toda a agência".
+                </p>
+              )}
+            </div>
+          )}
+        </fieldset>
       </fieldset>
       {event?.recurrence?.freq && (
         <p className="money-note" style={{ marginTop: 12 }}>

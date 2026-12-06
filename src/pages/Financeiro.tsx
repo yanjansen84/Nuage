@@ -4,7 +4,7 @@ import { downloadCsv } from '../lib/csv'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db, traduzErro } from '../data/db'
-import { useRun, useTable } from '../data/hooks'
+import { useContractedMrr, useRun, useTable } from '../data/hooks'
 import type { Bill, Payment } from '../data/types'
 import { useAuth } from '../lib/auth'
 import { useFeedback } from '../ui/Feedback'
@@ -28,9 +28,10 @@ export default function Financeiro() {
   const { confirm, toast } = useFeedback()
   const payments = useTable('payments', { order: { column: 'due_date' } })
   const bills = useTable('bills', { order: { column: 'due_date' } })
-  const contracts = useTable('contracts')
-  const items = useTable('contract_items')
-  const clients = useTable('clients')
+  const contracts = useTable('contracts', { enabled: can('contratos') })
+  const items = useTable('contract_items', { enabled: can('contratos') })
+  const mrrQ = useContractedMrr(can('financeiro') && !can('contratos'))
+  const clients = useTable('clients', { enabled: can('clientes') })
   const [ym, setYm] = useState(today().slice(0, 7))
   const [editing, setEditing] = useState<Payment | 'new' | null>(null)
   // a aba pode vir pelo link (ex.: notificação de contas → /financeiro?aba=pagar)
@@ -53,7 +54,8 @@ export default function Financeiro() {
     return clients.data?.find((c) => c.id === k?.client_id)
   }
   const active = K.filter((k) => k.status === 'ativo')
-  const contratado = active.reduce((a, k) => a + contractMonthly(its(k.id)), 0)
+  const contratadoFromContracts = active.reduce((a, k) => a + contractMonthly(its(k.id)), 0)
+  const contratado = can('contratos') ? contratadoFromContracts : (mrrQ.data ?? 0)
   const inMonth = P.filter((p) => monthOf(p.due_date) === ym && p.status !== 'cancelado')
   const recebido = inMonth.filter((p) => p.status === 'pago').reduce((a, p) => a + nAmt(p), 0)
   const aReceber = inMonth.filter((p) => p.status !== 'pago').reduce((a, p) => a + nAmt(p), 0)
@@ -144,9 +146,9 @@ export default function Financeiro() {
       <div className="kpis">
         <Kpi value={money(contratado)} label="faturamento contratado" hint="Soma mensal dos contratos vigentes (recorrentes)" />
         <Kpi value={money(recebido)} label="recebido no mês" hint="Vencimentos deste mês já marcados como pagos" />
-        <Kpi value={money(aReceber)} label="a receber no mês" hint={`Total previsto no mês: ${money(previsto)}`} />
+        <Kpi value={money(aReceber)} label="a receber no mês" sub={<>Previsto no mês: {money(previsto)}</>} hint={`Total previsto no mês: ${money(previsto)}`} />
         <Kpi value={money(lateSum)} label={`em atraso (${late.length})`} hint="Vencimentos passados sem pagamento" />
-        <Kpi value={money(saldoMes)} label="saldo do mês" hint={`Recebido (${money(recebido)}) menos contas pagas (${money(pagoMes)}) · saldo geral: ${money(saldoGeral)}`} />
+        <Kpi value={money(saldoMes)} label="saldo do mês" sub={<>Saldo geral: {money(saldoGeral)}</>} hint={`Recebido (${money(recebido)}) menos contas pagas (${money(pagoMes)}) · saldo geral: ${money(saldoGeral)}`} />
       </div>
       <p className="money-note">Os cards de recebido, a receber e saldo do mês acompanham os lançamentos de {monthName}; o saldo geral soma todo o caixa quitado.</p>
 

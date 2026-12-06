@@ -334,11 +334,16 @@ export function demoSeed(): Store {
         nt('event', 'Compromisso da agência: Reunião geral da agência', 'Sexta às 17:00', '/agenda', 60 * 50, true),
       ]
     })()),
+    event_participants: stamp([
+      { event_id: 'ev-2', profile_id: 'demo-davi' },
+      { event_id: 'ev-2', profile_id: 'demo-ana' },
+      { event_id: 'ev-3', profile_id: DEMO_USER_ID },
+    ]),
     events: stamp([
-      { id: id('ev'), title: 'Reunião de alinhamento mensal', date: day(1), time: '10:00', profile_id: null, client_id: 'cli-a', notes: null, created_by: null, created_at: now() },
-      { id: id('ev'), title: 'Captação de vídeos', date: day(3), time: '14:00', profile_id: 'demo-davi', client_id: 'cli-b', notes: 'Levar iluminação', created_by: null, created_at: now() },
-      { id: id('ev'), title: 'Reunião inicial de onboarding', date: day(2), time: '09:30', profile_id: DEMO_USER_ID, client_id: 'cli-c', notes: null, created_by: null, created_at: now() },
-      { id: id('ev'), title: 'Reunião geral da agência', date: day(5), time: '17:00', profile_id: null, client_id: null, notes: null, created_by: null, created_at: now() },
+      { id: 'ev-1', title: 'Reunião de alinhamento mensal', date: day(1), time: '10:00', profile_id: null, all_company: true, client_id: 'cli-a', notes: null, created_by: null, created_at: now() },
+      { id: 'ev-2', title: 'Captação de vídeos', date: day(3), time: '14:00', profile_id: 'demo-davi', all_company: false, client_id: 'cli-b', notes: 'Levar iluminação', created_by: null, created_at: now() },
+      { id: 'ev-3', title: 'Reunião inicial de onboarding', date: day(2), time: '09:30', profile_id: DEMO_USER_ID, all_company: false, client_id: 'cli-c', notes: null, created_by: null, created_at: now() },
+      { id: 'ev-4', title: 'Reunião geral da agência', date: day(5), time: '17:00', profile_id: null, all_company: true, client_id: null, notes: null, created_by: null, created_at: now() },
     ]),
   }
 }

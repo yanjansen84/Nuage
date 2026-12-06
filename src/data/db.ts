@@ -37,6 +37,7 @@ export interface Db {
   remove<T extends Table>(table: T, match: Match<T>): Promise<void>
   activateContract(contractId: string, ownerId: string | null): Promise<string>
   clientServices(): Promise<ClientService[]>
+  contractedMrr(): Promise<number>
   createUser(input: NewUserInput): Promise<NewUserResult>
   createCompany(input: NewCompanyInput): Promise<NewCompanyResult>
   updateCompany(input: Partial<Tables['companies']> & { id: string }): Promise<Tables['companies']>
@@ -113,6 +114,11 @@ const supabaseDb: Db = {
     const { data, error } = await supabase.rpc('client_services')
     fail(error)
     return (data ?? []) as ClientService[]
+  },
+  async contractedMrr() {
+    const { data, error } = await supabase.rpc('finance_contracted_mrr')
+    fail(error)
+    return Number(data) || 0
   },
   async createUser(input) {
     const { data, error } = await supabase.functions.invoke('create-user', { body: input })

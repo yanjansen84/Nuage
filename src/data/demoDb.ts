@@ -7,7 +7,7 @@ import type { ClientService, PublicApprovalInfo, Table, Tables } from './types'
 
 type Store = { [K in Table]: Tables[K][] }
 type AnyRow = Record<string, unknown>
-const KEY = 'nanu.demo.db.v10'
+const KEY = 'nanu.demo.db.v11'
 
 let store: Store = load()
 function load(): Store {
@@ -144,6 +144,10 @@ function canWrite(t: Table, r: AnyRow, op: Op): boolean {
     case 'task_checklist': return write('projetos') && visible('tasks', r.task_id)
     case 'comments': return op === 'insert' ? r.author_id === me() : (r.author_id === me() || admin())
     case 'events': return op === 'insert' ? true : (r.created_by === me() || admin())
+    case 'event_participants': {
+      const ev = rows('events').find((x) => x.id === r.event_id)
+      return !!ev && (ev.created_by === me() || admin())
+    }
     case 'contents':
       if (op === 'insert') return writeAll('producao') || (write('producao') && (r.owner_id ?? me()) === me())
       if (op === 'delete') return del('producao') && (readAll('producao') || r.created_by === me())
@@ -178,7 +182,7 @@ function defaults(t: Table, r: AnyRow): AnyRow {
   if (t === 'comments' && out.resolved === undefined) out.resolved = false
   if (t === 'tasks') { out.priority ??= 'media'; out.parent_id ??= null; out.done_at ??= null; out.recurrence_source_id ??= null }
   if (t === 'contents') { out.posted_at ??= null; out.recurrence ??= null; out.recurrence_source_id ??= null }
-  if (t === 'events') { out.recurrence ??= null; out.series_id ??= null; out.recurrence_source_id ??= null }
+  if (t === 'events') { out.all_company ??= (out.profile_id == null); out.recurrence ??= null; out.series_id ??= null; out.recurrence_source_id ??= null }
   if (t === 'projects') out.priority ??= 'media'
   if (t === 'bills') { out.status ??= 'aberto'; out.paid_at ??= null }
   if (t === 'contracts') {
@@ -353,6 +357,7 @@ export const demoDb: Db = {
     if (table === 'tasks') for (const t of ['task_checklist', 'task_collaborators'] as const)
       store[t] = rows(t).filter((x) => !ids.includes(x.task_id)) as never
     if (table === 'tasks') store.tasks = rows('tasks').filter((x) => !ids.includes(x.parent_id)) as never
+    if (table === 'events') store.event_participants = rows('event_participants').filter((x) => !ids.includes(x.event_id)) as never
     if (table === 'contents') store.content_history = rows('content_history').filter((x) => !ids.includes(x.content_id)) as never
     if (table === 'roles') {
       const keys = targets.map((x) => x.key)
@@ -409,6 +414,15 @@ export const demoDb: Db = {
         out.push({ client_id: String(c.client_id), service_id: String(i.service_id), service_name: String(s?.name ?? ''), offer_label: (o?.label as string) ?? null, contract_status: 'ativo' })
       }
     return out
+  },
+  async contractedMrr() {
+    await delay()
+    if (!read('financeiro') || !companyActive()) return 0
+    const cid = myCompanyId()
+    const activeIds = new Set(rows('contracts').filter((k) => k.company_id === cid && k.status === 'ativo').map((k) => k.id))
+    return rows('contract_items')
+      .filter((i) => activeIds.has(i.contract_id) && i.billing_type === 'recorrente')
+      .reduce((a, i) => a + (Number(i.negotiated_price) || 0) * (Number(i.quantity) || 1), 0)
   },
   async createUser({ email, name, role }) {
     await delay()

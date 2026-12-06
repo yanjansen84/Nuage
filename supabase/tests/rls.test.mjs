@@ -734,5 +734,27 @@ await as(U.ceo, async () => {
     let nAfter = 0
     await as(U.des, async () => { nAfter = await count(`select count(*) n from notifications where kind='event'`) })
     ok(nAfter - nBefore === 1, 'Recorrência agenda: série notifica apenas o primeiro compromisso criado')
+
+    // Multi-participantes em compromissos
+    let finEvBefore = 0
+    await as(U.fin, async () => { finEvBefore = await count(`select count(*) n from notifications where kind='event'`) })
+    const evMulti = (await q(
+      `insert into events (title, date, all_company, profile_id) values ('Reunião multi', '2026-12-10', false, null) returning id`,
+    )).rows[0].id
+    await q(`insert into event_participants (event_id, profile_id) values ($1, $2), ($1, $3)`, [evMulti, U.des, U.fin])
+    await as(U.fin, async () => {
+      ok(await count(`select count(*) n from notifications where kind='event'`) === finEvBefore + 1,
+        'Compromisso multi-participante: notifica cada participante selecionado')
+      ok(await count(`select count(*) n from event_participants where event_id = '${evMulti}'`) === 2,
+        'Compromisso multi-participante: membros da empresa leem os participantes')
+    })
+
+    // RPC finance_contracted_mrr funciona com permissão Financeiro
+    const mrrCeo = Number((await q(`select public.finance_contracted_mrr() m`)).rows[0].m)
+    ok(mrrCeo > 0, 'Financeiro: RPC finance_contracted_mrr retorna soma mensal contratada ativa')
+    await as(U.des, async () => {
+      ok(Number((await q(`select public.finance_contracted_mrr() m`)).rows[0].m) === 0,
+        'Financeiro: usuário sem Financeiro recebe 0 na RPC finance_contracted_mrr')
+    })
   })
 }
